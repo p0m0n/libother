@@ -82,7 +82,9 @@ namespace other::net::sockets
     SocketSelector::SocketSelector(size_t initialCapacity, size_t maxEventsPerPoll)
         : _pollEpoch(0)
         , _maxEventsPerPoll(maxEventsPerPoll > 0 ? maxEventsPerPoll : 1U)
-#if LIBOTHER_PLATFORM != LIBOTHER_PLATFORM_WINDOWS
+#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
+        , _pollCursor(0)
+#else
         , _epollFd(-1)
 #endif
     {
@@ -124,13 +126,16 @@ namespace other::net::sockets
         , _maxEventsPerPoll(other._maxEventsPerPoll)
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
         , _pollFds(std::move(other._pollFds))
+        , _pollCursor(other._pollCursor)
 #else
         , _epollFd(other._epollFd)
         , _handles(std::move(other._handles))
         , _epollEvents(std::move(other._epollEvents))
 #endif
     {
-#if LIBOTHER_PLATFORM != LIBOTHER_PLATFORM_WINDOWS
+#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
+        other._pollCursor = 0;
+#else
         // Обнуляем дескриптор у источника, чтобы его деструктор не закрыл наш epoll.
         other._epollFd = -1;
 #endif
@@ -156,6 +161,8 @@ namespace other::net::sockets
 
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
             _pollFds          = std::move(other._pollFds);
+            _pollCursor       = other._pollCursor;
+            other._pollCursor = 0;
 #else
             _epollFd          = other._epollFd;
             _handles          = std::move(other._handles);
@@ -233,24 +240,6 @@ namespace other::net::sockets
 #endif
     }
 
-    constexpr const char* SocketSelector::BackendName() noexcept
-    {
-#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
-        return "WSAPoll";
-#else
-        return "epoll";
-#endif
-    }
-
-    constexpr bool SocketSelector::SupportsEdgeTriggered() noexcept
-    {
-#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
-        return false;
-#else
-        return true;
-#endif
-    }
-
     // Заранее резервирует память во всех внутренних структурах под большое число соединений.
     void SocketSelector::Reserve(size_t capacity)
     {
@@ -307,8 +296,23 @@ namespace other::net::sockets
             ev.data.fd = handle;
             if (::epoll_ctl(_epollFd, EPOLL_CTL_MOD, handle, &ev) == SOCKET_ERROR)
             {
-                SET_NET_ERROR(GET_NET_ERROR());
-                return false;
+                const int modErr = GET_NET_ERROR();
+                if (modErr == SOCK_ENOENT)
+                {
+                    // Предыдущий сокет с этим fd был закрыт без Remove(): регистрируем новый дескриптор заново.
+                    if (::epoll_ctl(_epollFd, EPOLL_CTL_ADD, handle, &ev) == SOCKET_ERROR)
+                    {
+                        SET_NET_ERROR(GET_NET_ERROR());
+                        return false;
+                    }
+                    // Сбрасываем устаревшее состояние слота, оставшееся от закрытого сокета.
+                    _slotStates[idx] = SlotState{};
+                }
+                else
+                {
+                    SET_NET_ERROR(modErr);
+                    return false;
+                }
             }
 #endif
             _sockets[idx] = &socket;
@@ -483,6 +487,7 @@ namespace other::net::sockets
     {
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
         _pollFds.clear();
+        _pollCursor = 0;
 #else
         // Для большого числа сокетов быстрее пересоздать epoll-экземпляр за O(1), чем делать N вызовов epoll_ctl(DEL).
         if (!_handles.empty() && _epollFd >= 0)
@@ -556,29 +561,45 @@ namespace other::net::sockets
         if (result == 0)
             return 0;
 
-        // Извлекаем только сработавшие сокеты (с ранним выходом, как только собрали все result элементов).
+        // Извлекаем сработавшие сокеты с круговым сдвигом курсора _pollCursor,
+        // чтобы сокеты с большими индексами не голодали при result > _maxEventsPerPoll.
+        const size_t totalFds = _pollFds.size();
         const size_t expected = static_cast<size_t>(result);
         const size_t limit    = (expected < _maxEventsPerPoll) ? expected : _maxEventsPerPoll;
         if (_readyEvents.capacity() < limit)
             _readyEvents.reserve(limit);
 
+        // Нормализуем курсор на случай уменьшения массива _pollFds после вызовов Remove().
+        if (_pollCursor >= totalFds)
+            _pollCursor = 0;
+
         size_t collected = 0;
-        for (size_t i = 0; i < _pollFds.size() && collected < limit; ++i)
+        size_t scanned   = 0;
+        size_t idx       = _pollCursor;
+
+        while (scanned < totalFds && collected < limit)
         {
-            if (_pollFds[i].revents == 0)
-                continue;
+            if (_pollFds[idx].revents != 0)
+            {
+                const uint32_t mask = TranslatePollRevents(_pollFds[idx].revents);
+                if (mask != SelectorEvent::None)
+                {
+                    // Обновляем метку эпохи и маску слота для O(1)-методов IsReadable/IsWritable/HasError.
+                    _slotStates[idx].lastEpoch  = _pollEpoch;
+                    _slotStates[idx].lastEvents = mask;
 
-            const uint32_t mask = TranslatePollRevents(_pollFds[i].revents);
-            if (mask == SelectorEvent::None)
-                continue;
+                    _readyEvents.push_back(SelectorEvent{ _sockets[idx], _pollFds[idx].fd, mask });
+                    ++collected;
+                }
+            }
 
-            // Обновляем метку эпохи и маску слота для O(1)-методов IsReadable/IsWritable/HasError.
-            _slotStates[i].lastEpoch  = _pollEpoch;
-            _slotStates[i].lastEvents = mask;
-
-            _readyEvents.push_back(SelectorEvent{ _sockets[i], _pollFds[i].fd, mask });
-            ++collected;
+            // Переходим к следующему индексу по кольцу.
+            idx = (idx + 1U) % totalFds;
+            ++scanned;
         }
+
+        // Сохраняем позицию для следующего вызова Poll() ради справедливого round-robin обхода.
+        _pollCursor = idx;
 
         return static_cast<int>(_readyEvents.size());
 #else

@@ -97,8 +97,9 @@ namespace other::time
         auto now = std::chrono::system_clock::now();
         auto duration = now.time_since_epoch();
 
-        // Переводим наносекунды из chrono в тики (1 тик = 100 нс).
-        int64_t ticks = std::chrono::duration_cast<std::chrono::nanoseconds>(duration).count() / 100;
+        // Переводим длительность напрямую в тики (100 нс), избегая переполнения int64_t nanoseconds после 2262 года.
+        using TicksDuration = std::chrono::duration<int64_t, std::ratio<1, 10000000>>;
+        const int64_t ticks = std::chrono::duration_cast<TicksDuration>(duration).count();
 
         // Прибавляем разницу между Unix Epoch (1970) и началом нашей эры (0001).
         return DateTime(CheckedAddTicks(ticks, TICKS_UNIX_EPOCH), DateTimeKind::Utc);
@@ -332,8 +333,16 @@ namespace other::time
         if (_kind == DateTimeKind::Local)
             return *this;
 
-        // Конвертируем тики нашего объекта в unix timestamp (UTC).
-        std::time_t utc_t = static_cast<std::time_t>((_ticks - TICKS_UNIX_EPOCH) / TICKS_PER_SECOND);
+        // Конвертируем тики в unix timestamp (UTC) через деление с округлением к -бесконечности (для дат до 1970 года).
+        const int64_t unixSec = FloorDivInt64(_ticks - TICKS_UNIX_EPOCH, TICKS_PER_SECOND);
+        // Проверяем попадание значения секунд в допустимый диапазон платформенного std::time_t.
+        if (unixSec < static_cast<int64_t>(std::numeric_limits<std::time_t>::min()) ||
+            unixSec > static_cast<int64_t>(std::numeric_limits<std::time_t>::max()))
+        {
+            throw std::out_of_range("DateTime: ToLocalTime timestamp exceeds std::time_t range.");
+        }
+
+        std::time_t utc_t = static_cast<std::time_t>(unixSec);
         std::tm ltm = {};
 
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
@@ -343,8 +352,10 @@ namespace other::time
         if (localtime_r(&utc_t, &ltm) == nullptr)
             throw std::out_of_range("DateTime: ToLocalTime failed for the given date.");
 #endif
+        // Ограничиваем возможную високосную секунду (60) до 59, так как конструктор DateTime принимает 0..59.
+        const int clampedSec = (ltm.tm_sec > 59) ? 59 : ltm.tm_sec;
         // Создаем объект из компонентов, которые нам дала система (уже локальных).
-        DateTime local(ltm.tm_year + 1900, ltm.tm_mon + 1, ltm.tm_mday, ltm.tm_hour, ltm.tm_min, ltm.tm_sec, 0, DateTimeKind::Local);
+        DateTime local(ltm.tm_year + 1900, ltm.tm_mon + 1, ltm.tm_mday, ltm.tm_hour, ltm.tm_min, clampedSec, 0, DateTimeKind::Local);
 
         // Возвращаем точность: добавляем остаток тиков, которые меньше одной секунды.
         int64_t subSecTicks = _ticks % TICKS_PER_SECOND;
@@ -382,15 +393,25 @@ namespace other::time
             if (localtime_r(&utc_t, &verify) == nullptr)
                 throw std::out_of_range("DateTime: ToUniversalTime failed for the given date.");
 #endif
+            // Нормализуем возможную високосную секунду 60 к 59 при проверке.
+            const int verifySec = (verify.tm_sec > 59) ? 59 : verify.tm_sec;
             if (verify.tm_year != ltm.tm_year || verify.tm_mon != ltm.tm_mon || verify.tm_mday != ltm.tm_mday ||
-                verify.tm_hour != ltm.tm_hour || verify.tm_min != ltm.tm_min || verify.tm_sec != ltm.tm_sec)
+                verify.tm_hour != ltm.tm_hour || verify.tm_min != ltm.tm_min || verifySec != ltm.tm_sec)
             {
                 throw std::out_of_range("DateTime: ToUniversalTime failed for the given date.");
             }
         }
 
+        // Проверяем, что результирующий std::time_t укладывается в допустимый диапазон int64_t.
+        const int64_t utcSec = static_cast<int64_t>(utc_t);
+        if (utcSec < static_cast<int64_t>(std::numeric_limits<std::time_t>::min()) ||
+            utcSec > static_cast<int64_t>(std::numeric_limits<std::time_t>::max()))
+        {
+            throw std::out_of_range("DateTime: ToUniversalTime timestamp exceeds std::time_t range.");
+        }
+
         // Переводим секунды обратно в тики и возвращаем точность < 1 секунды.
-        int64_t ticks = FromUnixTimeSeconds(static_cast<int64_t>(utc_t)).Ticks();
+        int64_t ticks = FromUnixTimeSeconds(utcSec).Ticks();
         int64_t subSecTicks = _ticks % TICKS_PER_SECOND;
         return DateTime(CheckedAddTicks(ticks, subSecTicks), DateTimeKind::Utc);
     }
@@ -423,7 +444,14 @@ namespace other::time
         {
             // localtime_s / localtime_r ожидают UTC time_t, поэтому сначала переводим в UTC.
             DateTime utc = ToUniversalTime();
-            std::time_t time = static_cast<std::time_t>(utc.ToUnixTimeSeconds());
+            const int64_t unixSec = utc.ToUnixTimeSeconds();
+            // Проверяем попадание в диапазон std::time_t во избежание переполнения.
+            if (unixSec < static_cast<int64_t>(std::numeric_limits<std::time_t>::min()) ||
+                unixSec > static_cast<int64_t>(std::numeric_limits<std::time_t>::max()))
+            {
+                return false;
+            }
+            std::time_t time = static_cast<std::time_t>(unixSec);
             std::tm ltm = {};
 
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
@@ -618,13 +646,39 @@ namespace other::time
         throw std::invalid_argument("DateTime::Parse: invalid date/time string.");
     }
 
-    // Вспомогательная функция (статическая)
+    // Снимает одну завершающую запятую у токена (например, "Monday," -> "Monday").
+    static std::string StripTrailingComma(const std::string& token)
+    {
+        if (!token.empty() && token.back() == ',')
+            return token.substr(0, token.size() - 1);
+        return token;
+    }
+
+    // Проверяет, является ли токен полным или сокращённым названием дня недели.
+    static bool IsDayOfWeekToken(const std::string& token)
+    {
+        for (int i = 0; i < 7; ++i)
+        {
+            if (token == long_days_table[i] || token == short_days_table[i])
+                return true;
+        }
+        return false;
+    }
+
+    // Ищет индекс полного названия месяца, сравнивая его строго с отдельными токенами строки.
     static int FindIndex(const std::string& input)
     {
-        for (int i = 0; i < 12; ++i)
+        std::istringstream iss(input);
+        std::string token;
+        while (iss >> token)
         {
-            if (input.find(long_months_table[i]) != std::string::npos)
-                return i;
+            // Убираем возможную запятую в конце токена и сверяем с таблицей месяцев целиком.
+            const std::string clean = StripTrailingComma(token);
+            for (int i = 0; i < 12; ++i)
+            {
+                if (clean == long_months_table[i])
+                    return i;
+            }
         }
         return -1;
     }
@@ -682,11 +736,12 @@ namespace other::time
                     if (month != 0 && !(iss >> extra))
                     {
                         size_t pos = 0;
-                        if (timeToken.size() >= 8 && timeToken[2] == ':' && timeToken[5] == ':')
+                        // Строго разбираем ровно по 2 ASCII-цифры для часов, минут и секунд.
+                        if (timeToken.size() >= 8 && timeToken[2] == ':' && timeToken[5] == ':' &&
+                            ParseFixedDigits(timeToken, 0, 2, hour) &&
+                            ParseFixedDigits(timeToken, 3, 2, minute) &&
+                            ParseFixedDigits(timeToken, 6, 2, second))
                         {
-                            hour   = std::stoi(timeToken.substr(0, 2));
-                            minute = std::stoi(timeToken.substr(3, 2));
-                            second = std::stoi(timeToken.substr(6, 2));
                             pos = 8;
                             if (ParseFractionalSecondsToMs(timeToken, pos, millisecond) && pos == timeToken.size())
                             {
@@ -704,22 +759,27 @@ namespace other::time
             // --- 2. ISO 8601 (2026-01-12T19:24:08 или 2026-01-12 19:24:08Z) + Смещение (Offset) ---
             if (input.length() >= 10 && input[4] == '-' && input[7] == '-')
             {
-                year  = std::stoi(input.substr(0, 4));
-                month = std::stoi(input.substr(5, 2));
-                day   = std::stoi(input.substr(8, 2));
+                // Строго разбираем 4 цифры года, 2 цифры месяца и 2 цифры дня без std::stoi.
+                if (!ParseFixedDigits(input, 0, 4, year) ||
+                    !ParseFixedDigits(input, 5, 2, month) ||
+                    !ParseFixedDigits(input, 8, 2, day))
+                {
+                    result = DateTime::Zero;
+                    return false;
+                }
 
                 size_t pos = 10;
                 if (pos < input.length() && (input[pos] == 'T' || input[pos] == ' '))
                 {
-                    if (input.length() < 19 || input[13] != ':' || input[16] != ':')
+                    // Проверяем разделители времени и строго разбираем HH:mm:ss.
+                    if (input.length() < 19 || input[13] != ':' || input[16] != ':' ||
+                        !ParseFixedDigits(input, 11, 2, hour) ||
+                        !ParseFixedDigits(input, 14, 2, minute) ||
+                        !ParseFixedDigits(input, 17, 2, second))
                     {
                         result = DateTime::Zero;
                         return false;
                     }
-
-                    hour   = std::stoi(input.substr(11, 2));
-                    minute = std::stoi(input.substr(14, 2));
-                    second = std::stoi(input.substr(17, 2));
                     pos = 19;
 
                     if (!ParseFractionalSecondsToMs(input, pos, millisecond))
@@ -747,14 +807,24 @@ namespace other::time
 
                         if (pos + 6 == input.length() && input[pos + 3] == ':')
                         {
-                            offH = std::stoi(input.substr(pos + 1, 2));
-                            offM = std::stoi(input.substr(pos + 4, 2));
+                            // Строгий разбор смещения формата +HH:MM.
+                            if (!ParseFixedDigits(input, pos + 1, 2, offH) ||
+                                !ParseFixedDigits(input, pos + 4, 2, offM))
+                            {
+                                result = DateTime::Zero;
+                                return false;
+                            }
                             pos += 6;
                         }
                         else if (pos + 5 == input.length())
                         {
-                            offH = std::stoi(input.substr(pos + 1, 2));
-                            offM = std::stoi(input.substr(pos + 3, 2));
+                            // Строгий разбор смещения формата +HHMM.
+                            if (!ParseFixedDigits(input, pos + 1, 2, offH) ||
+                                !ParseFixedDigits(input, pos + 3, 2, offM))
+                            {
+                                result = DateTime::Zero;
+                                return false;
+                            }
                             pos += 5;
                         }
                         else
@@ -799,27 +869,36 @@ namespace other::time
                 month = foundMonthIdx + 1;
                 std::istringstream iss(input);
                 std::string word;
+                bool matchedMonth = false;
 
                 while (iss >> word)
                 {
-                    if (std::isdigit(static_cast<unsigned char>(word[0])))
+                    // Снимаем допустимую завершающую запятую (например, "Monday," или "12,").
+                    const std::string clean = StripTrailingComma(word);
+                    if (clean.empty())
                     {
-                        // Сначала проверяем, является ли токен временем (HH:mm[:ss]).
-                        if (word.find(':') != std::string::npos)
+                        result = DateTime::Zero;
+                        return false;
+                    }
+
+                    if (std::isdigit(static_cast<unsigned char>(clean[0])))
+                    {
+                        // Сначала проверяем, является ли токен временем (HH:mm или HH:mm:ss).
+                        if (clean.find(':') != std::string::npos)
                         {
-                            int consumed = 0;
-                            int fields = m_sscanf(word.c_str(), "%2d:%2d:%2d%n", &hour, &minute, &second, &consumed);
-                            if (fields < 2)
+                            bool validTime = false;
+                            if (clean.size() == 5 && clean[2] == ':')
                             {
-                                result = DateTime::Zero;
-                                return false;
+                                validTime = ParseFixedDigits(clean, 0, 2, hour) &&
+                                            ParseFixedDigits(clean, 3, 2, minute);
                             }
-                            if (fields == 2)
+                            else if (clean.size() == 8 && clean[2] == ':' && clean[5] == ':')
                             {
-                                consumed = 0;
-                                m_sscanf(word.c_str(), "%2d:%2d%n", &hour, &minute, &consumed);
+                                validTime = ParseFixedDigits(clean, 0, 2, hour) &&
+                                            ParseFixedDigits(clean, 3, 2, minute) &&
+                                            ParseFixedDigits(clean, 6, 2, second);
                             }
-                            if (static_cast<size_t>(consumed) != word.size())
+                            if (!validTime)
                             {
                                 result = DateTime::Zero;
                                 return false;
@@ -827,9 +906,9 @@ namespace other::time
                         }
                         else
                         {
-                            size_t idx = 0;
-                            int val = std::stoi(word, &idx);
-                            if (idx != word.size())
+                            // Строго проверяем, что весь токен состоит из ASCII-цифр.
+                            int val = 0;
+                            if (!ParseFixedDigits(clean, 0, clean.size(), val))
                             {
                                 result = DateTime::Zero;
                                 return false;
@@ -840,6 +919,24 @@ namespace other::time
                                 day = val;
                             else
                                 year = val;
+                        }
+                    }
+                    else
+                    {
+                        // Нечисловое слово обязано быть либо найденным названием месяца, либо названием дня недели.
+                        if (!matchedMonth && clean == long_months_table[foundMonthIdx])
+                        {
+                            matchedMonth = true;
+                        }
+                        else if (IsDayOfWeekToken(clean))
+                        {
+                            // Допустимое название дня недели (например, "Monday" или "Mon").
+                        }
+                        else
+                        {
+                            // Нераспознанное слово в текстовой дате — отклоняем строку.
+                            result = DateTime::Zero;
+                            return false;
                         }
                     }
                 }
@@ -855,7 +952,8 @@ namespace other::time
             }
 
             // --- ПРОВЕРКА 4: Чистое время (19:24 или 19:24:08) ---
-            if (input.find(':') != std::string::npos && input.find_first_of(".-") == std::string::npos)
+            // Исключаем строки с разделителями даты ('.', '/', '-') или пробелом, чтобы даты со временем шли в ветку 5.
+            if (input.find(':') != std::string::npos && input.find_first_of("./- ") == std::string::npos)
             {
                 std::istringstream iss(input);
                 if (iss >> hour >> col1 >> minute && IsTimeSeparator(col1))
@@ -958,31 +1056,85 @@ namespace other::time
 
         try
         {
-            // Подготовка формата (преобразование токенов).
-            std::string cFormat = format;
-            auto replace = [](std::string& str, const std::string& from, const std::string& to)
+            // Однопроходный токенизатор слева направо (от самых длинных масок к коротким)
+            // с экранированием литерального '%' в "%%".
+            std::string cFormat;
+            cFormat.reserve(format.length() + 16);
+
+            for (size_t i = 0; i < format.length(); ++i)
             {
-                size_t start_pos = 0;
-                while ((start_pos = str.find(from, start_pos)) != std::string::npos)
+                if (format.compare(i, 4, "yyyy") == 0)
                 {
-                    str.replace(start_pos, from.length(), to);
-                    start_pos += to.length();
+                    cFormat += "%Y";
+                    i += 3;
                 }
-            };
+                else if (format.compare(i, 2, "yy") == 0)
+                {
+                    cFormat += "%y";
+                    i += 1;
+                }
+                else if (format.compare(i, 4, "MMMM") == 0)
+                {
+                    cFormat += "%B";
+                    i += 3;
+                }
+                else if (format.compare(i, 3, "MMM") == 0)
+                {
+                    cFormat += "%b";
+                    i += 2;
+                }
+                else if (format.compare(i, 2, "MM") == 0)
+                {
+                    cFormat += "%m";
+                    i += 1;
+                }
+                else if (format.compare(i, 4, "dddd") == 0)
+                {
+                    cFormat += "%A";
+                    i += 3;
+                }
+                else if (format.compare(i, 3, "ddd") == 0)
+                {
+                    cFormat += "%a";
+                    i += 2;
+                }
+                else if (format.compare(i, 2, "dd") == 0)
+                {
+                    cFormat += "%d";
+                    i += 1;
+                }
+                else if (format.compare(i, 2, "HH") == 0)
+                {
+                    cFormat += "%H";
+                    i += 1;
+                }
+                else if (format.compare(i, 2, "mm") == 0)
+                {
+                    cFormat += "%M";
+                    i += 1;
+                }
+                else if (format.compare(i, 2, "ss") == 0)
+                {
+                    cFormat += "%S";
+                    i += 1;
+                }
+                else if (format[i] == '%')
+                {
+                    // Экранируем литеральный '%' для strptime / std::get_time.
+                    cFormat += "%%";
+                }
+                else
+                {
+                    cFormat += format[i];
+                }
+            }
 
-            replace(cFormat, "yyyy", "%Y");
-            replace(cFormat, "MM", "%m");
-            replace(cFormat, "dd", "%d");
-            replace(cFormat, "HH", "%H");
-            replace(cFormat, "mm", "%M");
-            replace(cFormat, "ss", "%S");
-
-            // Инициализируем валидной датой по умолчанию (1900-01-01), чтобы частичные форматы
-            // вроде "yyyy-MM" или "HH:mm:ss" не падали из-за tm_mday == 0.
+            // Инициализируем високосным годом по умолчанию (2000-01-01, tm_year = 100),
+            // чтобы частичные форматы вроде "dd.MM" корректно разбирали "29.02".
             std::tm tm = {};
             tm.tm_mday = 1;
             tm.tm_mon  = 0;
-            tm.tm_year = 0;
+            tm.tm_year = 100;
 
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
             std::istringstream ss(input);
@@ -1030,14 +1182,16 @@ namespace other::time
 
     int64_t DateTime::ToUnixTimeSeconds() const
     {
+        // Для дат до 1970 года с субсекундным остатком используем деление с округлением к -бесконечности.
         int64_t utcTicks = (_kind == DateTimeKind::Local) ? ToUniversalTime().Ticks() : _ticks;
-        return (utcTicks - TICKS_UNIX_EPOCH) / TICKS_PER_SECOND;
+        return FloorDivInt64(utcTicks - TICKS_UNIX_EPOCH, TICKS_PER_SECOND);
     }
 
     int64_t DateTime::ToUnixTimeMilliseconds() const
     {
+        // Для дат до 1970 года с субмиллисекундным остатком используем деление с округлением к -бесконечности.
         int64_t utcTicks = (_kind == DateTimeKind::Local) ? ToUniversalTime().Ticks() : _ticks;
-        return (utcTicks - TICKS_UNIX_EPOCH) / TICKS_PER_MILLISECOND;
+        return FloorDivInt64(utcTicks - TICKS_UNIX_EPOCH, TICKS_PER_MILLISECOND);
     }
 
     DateTime DateTime::FromUnixTimeSeconds(int64_t seconds)
@@ -1191,6 +1345,12 @@ namespace other::time
         }
 
         int64_t ticks = (millis + DoubleDateOffsetMillis) * TICKS_PER_MILLISECOND;
+        // Проверяем нижнюю границу OLE Automation Date (01.01.0100 00:00:00 = 31241376000000000 тиков).
+        static constexpr int64_t OADateMinAsTicks = 31241376000000000LL;
+        if (ticks < OADateMinAsTicks || ticks > MaxTicksDateTime)
+        {
+            throw std::out_of_range("DateTime: OADate is out of range (must be between 0100 and 10000 year).");
+        }
         return DateTime(ticks, DateTimeKind::Unspecified);
     }
 
@@ -1282,38 +1442,41 @@ namespace other::time
             const int nextCh = is.peek();
             if (nextCh == ' ' || nextCh == '\t')
             {
+                // Пытаемся читать второй токен только для потоков с поддержкой seek/tellg,
+                // чтобы не терять данные из не-перематываемых потоков (например, std::cin).
                 std::streampos savedPos = is.tellg();
-                // Пропускаем только горизонтальные пробелы, не переходя на следующую строку.
-                while (is.good() && (is.peek() == ' ' || is.peek() == '\t'))
-                {
-                    is.get();
-                }
-
-                const int afterSpaces = is.good() ? is.peek() : std::char_traits<char>::eof();
-                if (afterSpaces != std::char_traits<char>::eof() &&
-                    std::isdigit(static_cast<unsigned char>(afterSpaces)))
-                {
-                    std::string secondToken;
-                    if (is >> secondToken)
-                    {
-                        DateTime combined;
-                        if (secondToken.find(':') != std::string::npos &&
-                            DateTime::TryParse(firstToken + " " + secondToken, combined))
-                        {
-                            ts = combined;
-                            return is;
-                        }
-                    }
-                }
-
-                // Откатываем позицию, если поток поддерживает seek, и сбрасываем возможный eofbit/failbit от чтения.
                 if (savedPos != std::streampos(-1))
                 {
+                    // Пропускаем только горизонтальные пробелы, не переходя на следующую строку.
+                    while (is.good() && (is.peek() == ' ' || is.peek() == '\t'))
+                    {
+                        is.get();
+                    }
+
+                    const int afterSpaces = is.good() ? is.peek() : std::char_traits<char>::eof();
+                    if (afterSpaces != std::char_traits<char>::eof() &&
+                        std::isdigit(static_cast<unsigned char>(afterSpaces)))
+                    {
+                        std::string secondToken;
+                        if (is >> secondToken)
+                        {
+                            DateTime combined;
+                            if (secondToken.find(':') != std::string::npos &&
+                                DateTime::TryParse(firstToken + " " + secondToken, combined))
+                            {
+                                ts = combined;
+                                return is;
+                            }
+                        }
+                    }
+
+                    // Откатываем позицию, если второй токен не оказался временем, и очищаем флаги потока.
                     is.clear();
                     is.seekg(savedPos);
                 }
-                else
+                else if (is.fail())
                 {
+                    // Сбрасываем возможный failbit, выставленный tellg() на не-перематываемом потоке.
                     is.clear();
                 }
             }

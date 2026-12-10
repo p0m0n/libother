@@ -9,6 +9,8 @@ namespace other::time
     static bool ParseStrictNonNegativeInt64(const std::string& str, int64_t& out);
     // Разбор дробной части секунд (от 1 до 7 цифр) в тики (100 нс).
     static bool ParseFractionalSecondsToTicks(const std::string& fracStr, int64_t& outTicks);
+    // Безопасное суммирование неотрицательных компонентов в uint64_t с поддержкой TimeSpan::MinValue.
+    static bool TryComponentsToSignedTicks(int64_t days, int64_t hours, int64_t minutes, int64_t seconds, int64_t fracTicks, bool negative, int64_t& outTicks);
 
     // Инициализация нулевого значения (0 тиков).
     const TimeSpan TimeSpan::Zero(0LL);
@@ -259,9 +261,10 @@ namespace other::time
                 if (!ParseStrictNonNegativeInt64(body, daysOnly))
                     return false;
 
-                int64_t ticks = CheckedMulPosInt64(daysOnly, TICKS_PER_DAY, "TimeSpan: overflow.");
-                if (negative)
-                    ticks = -ticks;
+                // Вычисляем тики в uint64_t с проверкой границ и поддержкой знака.
+                int64_t ticks = 0;
+                if (!TryComponentsToSignedTicks(daysOnly, 0, 0, 0, 0, negative, ticks))
+                    return false;
 
                 result = TimeSpan(ticks);
                 return true;
@@ -327,15 +330,10 @@ namespace other::time
             if (minutes >= 60 || seconds >= 60 || (dayDot != std::string::npos && hours >= 24))
                 return false;
 
-            int64_t ticks = CheckedComponentsToTicks(days, hours, minutes, seconds, 0);
-            ticks = CheckedAddInt64(ticks, fracTicks, "TimeSpan: overflow.");
-
-            if (negative)
-            {
-                if (ticks == MinTicksTimeSpan)
-                    return false;
-                ticks = -ticks;
-            }
+            // Аккумулируем модуль тиков в uint64_t, чтобы корректно разобрать TimeSpan::MinValue.
+            int64_t ticks = 0;
+            if (!TryComponentsToSignedTicks(days, hours, minutes, seconds, fracTicks, negative, ticks))
+                return false;
 
             result = TimeSpan(ticks);
             return true;
@@ -374,7 +372,8 @@ namespace other::time
         size_t inputPos = 0;
         bool negative = false;
 
-        if (input[inputPos] == '-')
+        // Снимаем ведущий знак '-' только если сам формат не начинается с литерального '-'.
+        if (input[inputPos] == '-' && format[0] != '-')
         {
             negative = true;
             inputPos = 1;
@@ -416,7 +415,20 @@ namespace other::time
 
                 if (fChar == 'd')
                 {
-                    if (!read_number(inputPos, 1, 10, days))
+                    // Подсчитываем подряд идущие спецификаторы 'd' (например, "d" или "dd").
+                    size_t dCount = 0;
+                    while (fPos < format.length() && format[fPos] == 'd')
+                    {
+                        dCount++;
+                        fPos++;
+                    }
+                    fPos--;
+
+                    // Количество цифр для дней не может превышать 10 и должно быть не меньше dCount.
+                    if (dCount > 10)
+                        return false;
+
+                    if (!read_number(inputPos, dCount, 10, days))
                         return false;
                 }
                 else if (fChar == 'h' && format.compare(fPos, 2, "hh") == 0)
@@ -465,6 +477,7 @@ namespace other::time
                     if (fCount > 7)
                         return false;
 
+                    // Читаем от 1 до fCount дробных цифр (сохраняем совместимость с тестами вроде ".300" -> "ffff").
                     std::string fracDigits;
                     if (!read_digits(inputPos, 1, fCount, fracDigits))
                         return false;
@@ -484,15 +497,10 @@ namespace other::time
             if (inputPos != input.length())
                 return false;
 
-            int64_t ticks = CheckedComponentsToTicks(days, hours, minutes, seconds, 0);
-            ticks = CheckedAddInt64(ticks, fracTicks, "TimeSpan: overflow.");
-
-            if (negative)
-            {
-                if (ticks == MinTicksTimeSpan)
-                    return false;
-                ticks = -ticks;
-            }
+            // Аккумулируем модуль тиков в uint64_t, чтобы корректно разобрать TimeSpan::MinValue.
+            int64_t ticks = 0;
+            if (!TryComponentsToSignedTicks(days, hours, minutes, seconds, fracTicks, negative, ticks))
+                return false;
 
             result = TimeSpan(ticks);
             return true;
@@ -654,6 +662,61 @@ namespace other::time
             padded.push_back('0');
 
         outTicks = std::stoll(padded);
+        return true;
+    }
+
+    // Безопасное суммирование неотрицательных компонентов в uint64_t с поддержкой TimeSpan::MinValue.
+    bool TryComponentsToSignedTicks(
+        int64_t days, int64_t hours, int64_t minutes, int64_t seconds, int64_t fracTicks,
+        bool negative, int64_t& outTicks)
+    {
+        // Для отрицательного интервала максимальный модуль равен 2^63 (MinValue), для положительного — 2^63 - 1 (MaxValue).
+        const uint64_t maxMagnitude = negative
+            ? (static_cast<uint64_t>(MaxTicksTimeSpan) + 1ULL)
+            : static_cast<uint64_t>(MaxTicksTimeSpan);
+
+        // Аккумулятор модуля тиков в беззнаковом 64-битном типе.
+        uint64_t total = 0ULL;
+
+        // Вспомогательная лямбда: безопасно прибавляет (value * factor) с проверкой переполнения.
+        auto addScaled = [&](int64_t value, uint64_t factor) -> bool
+        {
+            if (value < 0)
+                return false;
+            const uint64_t uval = static_cast<uint64_t>(value);
+            if (uval > (maxMagnitude - total) / factor)
+                return false;
+            total += uval * factor;
+            return true;
+        };
+
+        // Последовательно добавляем дни, часы, минуты, секунды и дробные тики.
+        if (!addScaled(days,      static_cast<uint64_t>(TICKS_PER_DAY)) ||
+            !addScaled(hours,     static_cast<uint64_t>(TICKS_PER_HOUR)) ||
+            !addScaled(minutes,   static_cast<uint64_t>(TICKS_PER_MINUTE)) ||
+            !addScaled(seconds,   static_cast<uint64_t>(TICKS_PER_SECOND)) ||
+            !addScaled(fracTicks, 1ULL))
+        {
+            return false;
+        }
+
+        // Переводим модуль обратно в знаковый int64_t без UB на границе MinValue.
+        if (negative)
+        {
+            if (total == static_cast<uint64_t>(MaxTicksTimeSpan) + 1ULL)
+            {
+                outTicks = MinTicksTimeSpan;
+            }
+            else
+            {
+                outTicks = -static_cast<int64_t>(total);
+            }
+        }
+        else
+        {
+            outTicks = static_cast<int64_t>(total);
+        }
+
         return true;
     }
 }

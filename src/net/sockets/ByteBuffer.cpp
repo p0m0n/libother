@@ -75,6 +75,26 @@ namespace other::net::sockets
         return *this; // Возвращаем ссылку на текущий объект.
     }
 
+    // Гарантирует ёмкость внутреннего хранилища не менее requiredSize с геометрическим ростом (2x).
+    void ByteBuffer::EnsureCapacity(size_t requiredSize)
+    {
+        // Если текущей ёмкости уже достаточно, перевыделение не требуется.
+        const size_t currentCap = _data.capacity();
+        if (requiredSize <= currentCap)
+            return;
+
+        // Проверяем, что запрошенный размер не превышает предел контейнера.
+        const size_t maxCap = _data.max_size();
+        if (requiredSize > maxCap)
+            throw std::length_error("ByteBuffer::EnsureCapacity: requested size exceeds max_size.");
+
+        // Вычисляем удвоенную ёмкость с защитой от целочисленного переполнения.
+        const size_t doubledCap = (currentCap <= maxCap / 2U) ? (currentCap * 2U) : maxCap;
+        // Берём максимум из требуемого размера и удвоенной ёмкости для амортизированного O(1).
+        const size_t targetCap  = std::max(requiredSize, doubledCap);
+        _data.reserve(targetCap);
+    }
+
     // Формирует подробное диагностическое сообщение и выбрасывает исключение при выходе за границы буфера.
     void ByteBuffer::ThrowOutOfBounds(size_t offset, size_t requested) const
     {
@@ -195,9 +215,13 @@ namespace other::net::sockets
     // Записывает массив байтов в текущую позицию записи с автоматическим расширением буфера.
     void ByteBuffer::WriteBytes(const uint8_t* src, size_t count)
     {
+        // Даже при нулевой длине выравниваем незавершённый битовый пакет на границу байта.
         if (count == 0)
+        {
+            AlignWriteToByte();
             return;
-			
+        }
+
         if (src == nullptr)
             throw std::invalid_argument("ByteBuffer::WriteBytes: source pointer is null.");
 
@@ -207,10 +231,18 @@ namespace other::net::sockets
         if (pendingByte > maxSize - _writeCursor || count > maxSize - (_writeCursor + pendingByte))
             throw std::length_error("ByteBuffer::WriteBytes: size overflow.");
 
-        // Заранее резервируем итоговый объём, чтобы AlignWriteToByte() не оставил частичную запись при bad_alloc.
+        // Проверяем самопересечение (src указывает внутрь _data) ДО возможной реаллокации.
+        const uint8_t* dataBegin = _data.data();
+        const uint8_t* dataEnd   = dataBegin + _data.size();
+        const bool isSelfAliased = (dataBegin != nullptr) &&
+                                   !std::less<const uint8_t*>{}(src, dataBegin) &&
+                                   std::less<const uint8_t*>{}(src, dataEnd);
+        // Сохраняем смещение источника внутри _data на случай перевыделения буфера.
+        const size_t srcOffset   = isSelfAliased ? static_cast<size_t>(src - dataBegin) : 0U;
+
+        // Заранее резервируем итоговый объём с геометрическим ростом (атомарность при bad_alloc).
         const size_t requiredSize = _writeCursor + pendingByte + count;
-        if (requiredSize > _data.capacity())
-            _data.reserve(requiredSize);
+        EnsureCapacity(requiredSize);
 
         // Перед байтовой записью завершаем любой незакрытый битовый пакет.
         AlignWriteToByte();
@@ -218,11 +250,12 @@ namespace other::net::sockets
         // Если буфер короче требуемого размера — расширяем его (память уже зарезервирована выше).
         if (requiredSize > _data.size())
             _data.resize(requiredSize);
-		
-		// Копируем данные в целевую область памяти.
-        std::memcpy(&_data[_writeCursor], src, count);
-		
-		// Сдвигаем курсор записи вперёд.
+
+        // Вычисляем актуальный указатель источника после возможной реаллокации и копируем через memmove.
+        const uint8_t* actualSrc = isSelfAliased ? (_data.data() + srcOffset) : src;
+        std::memmove(&_data[_writeCursor], actualSrc, count);
+
+        // Сдвигаем курсор записи вперёд.
         _writeCursor = requiredSize;
     }
 
@@ -242,28 +275,36 @@ namespace other::net::sockets
                 throw std::length_error("ByteBuffer::WriteBuffer: size overflow.");
 
             const size_t requiredSize = _writeCursor + count;
+            // Резервируем память с геометрическим ростом до изменения размера вектора.
+            EnsureCapacity(requiredSize);
             if (requiredSize > _data.size())
                 _data.resize(requiredSize);
 
             // Используем std::memmove, так как исходная и целевая области внутри _data могут перекрываться.
             std::memmove(&_data[_writeCursor], _data.data(), count);
-			
-			// Сдвигаем курсор записи вперёд.
+
+            // Сдвигаем курсор записи вперёд.
             _writeCursor = requiredSize;
             return;
         }
 
-        // Для стороннего буфера делегируем стандартной записи байтов.
-        if (!other.Empty())
+        // Для стороннего буфера делегируем стандартной записи байтов (включая выравнивание при пустом буфере).
+        if (other.Empty())
+            AlignWriteToByte();
+        else
             WriteBytes(other.Data(), other.Size());
     }
 
     // Записывает сырые байты строки (без '\0').
     void ByteBuffer::WriteString(std::string_view text)
     {
-		// Пропускаем пустую строку.
-        if (!text.empty())
-            WriteBytes(reinterpret_cast<const uint8_t*>(text.data()), text.size());
+        // Для пустой строки выравниваем незавершённый битовый пакет на границу байта.
+        if (text.empty())
+        {
+            AlignWriteToByte();
+            return;
+        }
+        WriteBytes(reinterpret_cast<const uint8_t*>(text.data()), text.size());
     }
 
     // Записывает строку с завершающим нулевым байтом ('\0').
@@ -279,10 +320,9 @@ namespace other::net::sockets
         if (1U > maxSize - baseOffset || text.size() > maxSize - baseOffset - 1U)
             throw std::length_error("ByteBuffer::WriteCString: size overflow.");
 
-        // Резервируем место сразу под строку и '\0', чтобы избежать двойной аллокации и частичной записи.
+        // Резервируем место сразу под строку и '\0' с геометрическим ростом.
         const size_t requiredSize = baseOffset + text.size() + 1U;
-        if (requiredSize > _data.capacity())
-            _data.reserve(requiredSize);
+        EnsureCapacity(requiredSize);
 		
 		// Сначала записываем символы строки.
         WriteString(text);
@@ -308,10 +348,9 @@ namespace other::net::sockets
         if (sizeof(uint32_t) > maxSize - baseOffset || text.size() > maxSize - baseOffset - sizeof(uint32_t))
             throw std::length_error("ByteBuffer::WriteLengthPrefixedString: size overflow.");
 
-        // Резервируем итоговый объём заранее, чтобы гарантировать атомарность записи заголовка и тела.
+        // Резервируем итоговый объём заранее с геометрическим ростом.
         const size_t requiredSize = baseOffset + sizeof(uint32_t) + text.size();
-        if (requiredSize > _data.capacity())
-            _data.reserve(requiredSize);
+        EnsureCapacity(requiredSize);
 		
 		// Записываем длину с учётом ByteOrder.
         Write<uint32_t>(static_cast<uint32_t>(text.size()));
@@ -333,8 +372,8 @@ namespace other::net::sockets
         if (offset > _data.size() || count > _data.size() - offset)
             ThrowOutOfBounds(offset, count);
 		
-		// Копируем данные по указанному смещению.
-        std::memcpy(&_data[offset], src, count);
+        // Используем std::memmove для безопасной работы при перекрытии src с внутренним буфером _data.
+        std::memmove(&_data[offset], src, count);
     }
 
     // Читает 1 байт и преобразует его в bool.
@@ -347,8 +386,12 @@ namespace other::net::sockets
     // Читает count байтов из буфера в массив dst.
     void ByteBuffer::ReadBytes(uint8_t* dst, size_t count)
     {
+        // Даже при нулевой длине сбрасываем остаток битового кэша для единообразия байтовых операций.
         if (count == 0)
+        {
+            AlignReadToByte();
             return;
+        }
 		
         if (dst == nullptr)
             throw std::invalid_argument("ByteBuffer::ReadBytes: destination pointer is null.");
@@ -370,8 +413,12 @@ namespace other::net::sockets
     // Читает count байтов и возвращает их в новом векторе.
     std::vector<uint8_t> ByteBuffer::ReadBytes(size_t count)
     {
+        // Даже при нулевой длине выравниваем чтение на границу байта.
         if (count == 0)
+        {
+            AlignReadToByte();
             return {};
+        }
 
         // Проверяем границы ДО выделения вектора (защита от OOM/DoS при некорректном count).
         if (_readCursor > _data.size() || count > _data.size() - _readCursor)
@@ -536,8 +583,7 @@ namespace other::net::sockets
             throw std::length_error("ByteBuffer::WriteBits: size overflow.");
 
         const size_t requiredSize = _writeCursor + bytesToFlush;
-        if (requiredSize > _data.capacity())
-            _data.reserve(requiredSize);
+        EnsureCapacity(requiredSize);
 
         // Извлекаем и записываем биты по одному, начиная со старшего (bitCount - 1) до 0.
         for (uint8_t i = bitCount; i > 0; --i)
@@ -700,8 +746,13 @@ namespace other::net::sockets
         static constexpr char HexDigits[] = "0123456789ABCDEF";
         std::string result;
 		
-        // Резервируем память заранее (2 HEX-символа + разделитель на байт + двойной пробел каждые 8 байт).
-        result.reserve(_data.size() * 3U + (_data.size() / 8U));
+        // Защищаем вычисление размера буфера от переполнения умножения (3 символа на байт + доп. пробелы каждые 8 байт).
+        const size_t dataSize    = _data.size();
+        const size_t maxStrSize  = result.max_size();
+        const size_t extraSpaces = dataSize / 8U;
+        if (extraSpaces > maxStrSize || dataSize > (maxStrSize - extraSpaces) / 3U)
+            throw std::length_error("ByteBuffer::ToHexString: output string size overflow.");
+        result.reserve(dataSize * 3U + extraSpaces);
 
         for (size_t i = 0; i < _data.size(); ++i)
         {
@@ -732,8 +783,11 @@ namespace other::net::sockets
 
         std::string result;
 		
-        // В худшем случае каждый байт занимает 3 цифры и 1 пробел (4 символа).
-        result.reserve(_data.size() * 4U);
+        // В худшем случае каждый байт занимает 3 цифры и 1 пробел (4 символа); защищаемся от переполнения.
+        const size_t dataSize = _data.size();
+        if (dataSize > result.max_size() / 4U)
+            throw std::length_error("ByteBuffer::ToDecimalString: output string size overflow.");
+        result.reserve(dataSize * 4U);
 
         for (size_t i = 0; i < _data.size(); ++i)
         {

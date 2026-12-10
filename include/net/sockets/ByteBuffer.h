@@ -60,40 +60,44 @@ namespace other::net::sockets
 
     protected:
         /**
-         * @brief Конвертирует порядок байтов скалярного значения в соответствии с заданным `ByteOrder`.
-         * @tparam T Арифметический тип значения.
-         * @param [in] value Исходное значение.
+         * @brief Определяет, требуется ли перестановка байтов для заданного `ByteOrder` относительно нативного порядка.
          * @param [in] order Целевой порядок байтов.
-         * @return Значение с переставленными байтами (если требуется) либо исходное значение.
+         * @return `true`, если целевой порядок отличается от `std::endian::native`; `false` иначе.
          * @note Гарантированно не выбрасывает исключений (`noexcept`).
          */
-        template <typename T>
-        static T ConvertEndian(T value, ByteOrder order) noexcept
+        static constexpr bool NeedsByteSwap(ByteOrder order) noexcept
         {
-            // Для 1-байтовых типов порядок байтов не имеет значения.
-            if constexpr (sizeof(T) == 1)
-            {
-                LIBOTHER_UNUSED(order); // Подавляем предупреждение о неиспользуемом параметре.
-                return value;           // Возвращаем байт без изменений.
-            }
-            else
-            {
-                // Определяем, отличается ли целевой порядок байтов от нативного порядка процессора.
-                const bool needSwap = (order == ByteOrder::BigEndian    && std::endian::native == std::endian::little) ||
-                                      (order == ByteOrder::LittleEndian && std::endian::native == std::endian::big);
-
-                // Если перестановка не нужна, возвращаем исходное значение.
-                if (!needSwap)
-                    return value;
-
-                uint8_t bytes[sizeof(T)];                // Временный байтовый буфер для безопасного разворота.
-                std::memcpy(bytes, &value, sizeof(T));   // Копируем байтовое представление значения.
-                std::reverse(bytes, bytes + sizeof(T));  // Разворачиваем порядок байтов.
-                T swapped{};                             // Переменная для результата.
-                std::memcpy(&swapped, bytes, sizeof(T)); // Восстанавливаем значение из развёрнутых байтов.
-                return swapped;                          // Возвращаем сконвертированное значение.
-            }
+            return (order == ByteOrder::BigEndian    && std::endian::native == std::endian::little) ||
+                   (order == ByteOrder::LittleEndian && std::endian::native == std::endian::big);
         }
+
+        /**
+         * @brief Разворачивает массив сырых байтов на месте в соответствии с заданным `ByteOrder`.
+         *
+         * Операция выполняется исключительно над сырым массивом `uint8_t` без формирования
+         * промежуточного значения `float`/`double` с развёрнутыми байтами, что исключает
+         * искажение битового представления сигнальных NaN (sNaN) на FPU.
+         * @param [in,out] bytes Указатель на массив байтов.
+         * @param [in]     size  Размер массива в байтах.
+         * @param [in]     order Целевой порядок байтов.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
+        static void ConvertEndianBytes(uint8_t* bytes, size_t size, ByteOrder order) noexcept
+        {
+            if (size > 1 && NeedsByteSwap(order))
+                std::reverse(bytes, bytes + size);
+        }
+
+        /**
+         * @brief Гарантирует ёмкость внутреннего хранилища не менее `requiredSize` с геометрическим ростом.
+         *
+         * При необходимости расширения выбирает максимум между `requiredSize` и удвоенной текущей
+         * ёмкостью (с защитой от переполнения `size_t`), предотвращая O(N^2) перевыделения памяти.
+         * @param [in] requiredSize Минимальная требуемая ёмкость буфера в байтах.
+         * @throws std::bad_alloc    При нехватке памяти.
+         * @throws std::length_error Если `requiredSize > _data.max_size()`.
+         */
+        void EnsureCapacity(size_t requiredSize);
 
         /**
          * @brief Формирует диагностическое сообщение и выбрасывает `std::out_of_range` при выходе за границы буфера.
@@ -295,8 +299,10 @@ namespace other::net::sockets
         template <BufferScalar T>
         void Write(T value)
         {
-            T encoded = ConvertEndian(value, _byteOrder);                      // Приводим значение к нужному порядку байтов.
-            WriteBytes(reinterpret_cast<const uint8_t*>(&encoded), sizeof(T)); // Записываем байты в буфер.
+            uint8_t bytes[sizeof(T)];                      // Сырой буфер для безопасной перестановки байтов (включая float/double).
+            std::memcpy(bytes, &value, sizeof(T));         // Копируем битовое представление значения.
+            ConvertEndianBytes(bytes, sizeof(T), _byteOrder); // Приводим порядок байтов к целевому ByteOrder.
+            WriteBytes(bytes, sizeof(T));                  // Записываем байты в буфер.
         }
         /**
          * @brief Записывает логическое значение как 1 байт (`1` для `true`, `0` для `false`).
@@ -356,8 +362,10 @@ namespace other::net::sockets
         template <BufferScalar T>
         void WriteAt(size_t offset, T value)
         {
-            T encoded = ConvertEndian(value, _byteOrder);                                // Конвертируем порядок байтов.
-            WriteBytesAt(offset, reinterpret_cast<const uint8_t*>(&encoded), sizeof(T)); // Записываем по смещению.
+            uint8_t bytes[sizeof(T)];                         // Сырой буфер для безопасной перестановки байтов.
+            std::memcpy(bytes, &value, sizeof(T));            // Копируем битовое представление значения.
+            ConvertEndianBytes(bytes, sizeof(T), _byteOrder); // Конвертируем порядок байтов на сыром массиве.
+            WriteBytesAt(offset, bytes, sizeof(T));           // Записываем байты по смещению.
         }
         /**
          * @brief Перезаписывает блок байтов по заданному смещению без сдвига `_writeCursor`.
@@ -405,9 +413,12 @@ namespace other::net::sockets
             if (offset > _data.size() || sizeof(T) > _data.size() - offset)
                 ThrowOutOfBounds(offset, sizeof(T));
 
-            T raw{};                                      // Временная переменная для сырых байтов.
-            std::memcpy(&raw, &_data[offset], sizeof(T)); // Копируем байты из хранилища.
-            return ConvertEndian(raw, _byteOrder);        // Приводим к нативному порядку байтов.
+            uint8_t bytes[sizeof(T)];                         // Временный байтовый буфер (безопасно для float/double sNaN).
+            std::memcpy(bytes, &_data[offset], sizeof(T));    // Копируем сырые байты из хранилища.
+            ConvertEndianBytes(bytes, sizeof(T), _byteOrder); // Приводим байты к нативному порядку процессора.
+            T value{};                                        // Результирующая переменная типа T.
+            std::memcpy(&value, bytes, sizeof(T));            // Восстанавливаем значение уже в нативном порядке байтов.
+            return value;                                     // Возвращаем прочитанное значение.
         }
         /**
          * @brief Читает 1 байт и возвращает `true`, если он не равен `0`.
@@ -763,13 +774,15 @@ namespace other::net::sockets
         /**
          * @brief Форматирует содержимое буфера в читаемую шестнадцатеричную строку (по 16 байт в строке, с отступом каждые 8 байт).
          * @return Строка с HEX-дампом в верхнем регистре или пустая строка для пустого буфера.
-         * @throws std::bad_alloc При нехватке памяти для формирования результирующей строки.
+         * @throws std::length_error При переполнении расчётного размера выходной строки.
+         * @throws std::bad_alloc    При нехватке памяти для формирования результирующей строки.
          */
         std::string ToHexString() const;
         /**
          * @brief Форматирует содержимое буфера в строку десятичных значений байтов (`0..255`) через пробел.
          * @return Строка с десятичным представлением или пустая строка для пустого буфера.
-         * @throws std::bad_alloc При нехватке памяти для формирования результирующей строки.
+         * @throws std::length_error При переполнении расчётного размера выходной строки.
+         * @throws std::bad_alloc    При нехватке памяти для формирования результирующей строки.
          */
         std::string ToDecimalString() const;
         /**

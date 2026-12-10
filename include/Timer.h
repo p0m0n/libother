@@ -40,15 +40,20 @@ namespace other::time::timer
             /**
              * @brief Конструктор по умолчанию.
              * Инициализирует таймер в безопасном состоянии:
-             * - _finish = false (таймер "жив")
-             * - _paused = true  (таймер ждет команды StartTimer или ResumeTimer)
-             * - _called = false (колбэк еще не выполнялся)
+             * - _finish  = false (таймер "жив")
+             * - _paused  = true  (таймер ждет команды StartTimer или ResumeTimer)
+             * - _started = false (таймер ещё не был запущен)
+             * - _called  = false (колбэк еще не выполнялся)
              */
             TimerInfo()
                 : _startTime(DateTime::Zero)
                 , _endTime(DateTime::Zero)
+                , _pausedAt(DateTime::Zero)
+                , _finishedAt(DateTime::Zero)
+                , _pausedTicks(0)
                 , _finish(false)
                 , _paused(true)
+                , _started(false)
                 , _called(false)
                 , _title("unknown")
                 , _callable(nullptr)
@@ -58,10 +63,14 @@ namespace other::time::timer
             // --- Временные параметры ---
             DateTime    _startTime;   // Точка во времени, начиная с которой таймер считается активным
             DateTime    _endTime;     // Точка во времени, когда должно произойти ближайшее срабатывание
+            DateTime    _pausedAt;    // Точка во времени, когда таймер был поставлен на паузу
+            DateTime    _finishedAt;  // Точка во времени, когда таймер завершился или был остановлен
+            int64_t     _pausedTicks; // Накопленная длительность всех пауз в тиках (100 нс)
 
             // --- Флаги состояния ---
             bool        _finish;      // Флаг завершения: если true, таймер будет удален при чистке
             bool        _paused;      // Флаг паузы: если true, проверки времени игнорируются
+            bool        _started;     // Флаг запуска: true после первого вызова StartTimer / ResumeTimer / RestartTimer
             bool        _called;      // Флаг выполнения: предотвращает повторный вызов колбэка для одной точки времени
 
             // --- Пользовательские данные ---
@@ -73,6 +82,7 @@ namespace other::time::timer
 
     private:
         uint64_t _timerId;      // Счетчик для генерации уникальных идентификаторов.
+        uint64_t _totalCreated; // Накопительный счетчик фактически созданных таймеров (не зависит от начального _timerId).
         timer_m  _timerList;    // Основное хранилище: ID таймера -> Данные таймера.
 
     public:
@@ -88,6 +98,7 @@ namespace other::time::timer
         virtual ~Timer() = default;
         /**
          * @brief Создает новый таймер и регистрирует его в системе.
+         * При несовпадении DateTimeKind у startTime и endTime оба значения нормализуются к UTC.
          * 
          * @param [in] startTime: Время, начиная с которого таймер считается активным.
          * @param [in] endTime:   Время первого (или единственного) срабатывания.
@@ -105,6 +116,7 @@ namespace other::time::timer
         void StartTimer(uint64_t id);
         /**
          * @brief Перезапускает существующий таймер с новыми параметрами времени.
+         * При несовпадении DateTimeKind у startTime и endTime оба значения нормализуются к UTC.
          * 
          * @param [in] id:        Идентификатор таймера, который нужно обновить.
          * @param [in] startTime: Новая точка отсчета активации.
@@ -113,18 +125,20 @@ namespace other::time::timer
         void RestartTimer(uint64_t id, const DateTime& startTime, const DateTime& endTime);
         /**
          * @brief Логическая остановка таймера.
+         * Фиксирует момент завершения для заморозки ElapsedTime().
          * 
          * @param [in] id: Уникальный идентификатор таймера.
          */
         void StopTimer(uint64_t id);
         /**
-         * @brief Приостанавливает работу таймера.
+         * @brief Приостанавливает работу таймера и фиксирует момент начала паузы.
          * 
          * @param [in] id: Уникальный идентификатор таймера.
          */
         void PauseTimer(uint64_t id);
         /**
          * @brief Возобновляет работу ранее приостановленного таймера.
+         * Сдвигает _endTime на длительность паузы и накапливает _pausedTicks.
          * Метод игнорируется, если таймер был окончательно остановлен (_finish = true).
          * 
          * @param [in] id: Уникальный идентификатор таймера.
@@ -150,7 +164,8 @@ namespace other::time::timer
          */
         void CheckTimeout(uint64_t id);
         /**
-         * @brief Возвращает время, прошедшее с момента старта таймера.
+         * @brief Возвращает время, прошедшее с момента старта таймера (за вычетом пауз).
+         * Возвращает TimeSpan::Zero до первого запуска, замораживается на время паузы и после завершения.
          * 
          * @param [in] id: Уникальный идентификатор таймера.
          * 

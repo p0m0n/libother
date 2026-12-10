@@ -3,6 +3,35 @@
 
 namespace other::time::timer
 {
+    // Возвращает текущее время в том же DateTimeKind, что и переданный тип (Local -> Now, иначе UtcNow).
+    static DateTime NowForKind(DateTimeKind kind)
+    {
+        return (kind == DateTimeKind::Local) ? DateTime::Now() : DateTime::UtcNow();
+    }
+
+    // Нормализует пару временных меток при несовпадении их DateTimeKind, приводя обе к UTC.
+    static void NormalizeTimerBounds(const DateTime& startIn, const DateTime& endIn, DateTime& startOut, DateTime& endOut)
+    {
+        // Если оба значения имеют одинаковый DateTimeKind, оставляем их без преобразования.
+        if (startIn.Kind() == endIn.Kind())
+        {
+            startOut = startIn;
+            endOut   = endIn;
+            return;
+        }
+
+        // Приводим Local к UTC через ToUniversalTime(), а Unspecified трактуем как UTC без вызова mktime.
+        auto toUtc = [](const DateTime& dt) -> DateTime
+        {
+            if (dt.Kind() == DateTimeKind::Local)
+                return dt.ToUniversalTime();
+            return DateTime::SpecifyKind(dt, DateTimeKind::Utc);
+        };
+
+        startOut = toUtc(startIn);
+        endOut   = toUtc(endIn);
+    }
+
     Timer* Timer::Instance()
     {
         static Timer _instance;
@@ -11,19 +40,35 @@ namespace other::time::timer
 
     Timer::Timer(uint64_t timerId)
         : _timerId(timerId)
+        , _totalCreated(0)
     {
     }
 
     // Создает новый таймер и регистрирует его в системе.
     uint64_t Timer::CreateTimer(const DateTime& startTime, const DateTime& endTime, std::shared_ptr<ICallable> callable, const std::string& title)
     {
-        _timerId += 1;
+        // Нормализуем DateTimeKind до изменения счётчиков, чтобы при исключении состояние осталось консистентным.
+        DateTime normStart;
+        DateTime normEnd;
+        NormalizeTimerBounds(startTime, endTime, normStart, normEnd);
 
+        // Увеличиваем генератор ID и независимый счётчик созданных таймеров.
+        _timerId += 1;
+        _totalCreated += 1;
+
+        // Инициализируем запись таймера в состоянии ожидания запуска (на паузе).
         TimerInfo& timer = _timerList[_timerId];
-        timer._startTime = startTime;
-        timer._endTime   = endTime;
-        timer._callable  = std::move(callable);
-        timer._title     = title;
+        timer._startTime   = normStart;
+        timer._endTime     = normEnd;
+        timer._pausedAt    = DateTime::Zero;
+        timer._finishedAt  = DateTime::Zero;
+        timer._pausedTicks = 0;
+        timer._finish      = false;
+        timer._paused      = true;
+        timer._started     = false;
+        timer._called      = false;
+        timer._callable    = std::move(callable);
+        timer._title       = title;
 
         return _timerId;
     }
@@ -39,7 +84,21 @@ namespace other::time::timer
         if (timer._finish)
             return;
 
-        timer._paused = false;
+        // Если таймер запускается впервые — помечаем его запущенным и снимаем с паузы.
+        if (!timer._started)
+        {
+            timer._started     = true;
+            timer._paused      = false;
+            timer._pausedAt    = DateTime::Zero;
+            timer._pausedTicks = 0;
+            return;
+        }
+
+        // Если таймер уже был запущен и сейчас на паузе — корректно возобновляем с учётом паузы.
+        if (timer._paused)
+        {
+            ResumeTimer(id);
+        }
     }
 
     // Перезапускает существующий таймер с новыми параметрами времени.
@@ -49,13 +108,23 @@ namespace other::time::timer
         if (it == _timerList.end())
             return;
 
-        TimerInfo& timer = it->second;
-        timer._startTime = startTime;
-        timer._endTime   = endTime;
+        // Нормализуем новые временные границы на случай несовпадения DateTimeKind.
+        DateTime normStart;
+        DateTime normEnd;
+        NormalizeTimerBounds(startTime, endTime, normStart, normEnd);
 
-        timer._called = false;
-        timer._finish = false;
-        timer._paused = false;
+        // Полностью сбрасываем состояние таймера и сразу активируем его.
+        TimerInfo& timer = it->second;
+        timer._startTime   = normStart;
+        timer._endTime     = normEnd;
+        timer._pausedAt    = DateTime::Zero;
+        timer._finishedAt  = DateTime::Zero;
+        timer._pausedTicks = 0;
+
+        timer._called  = false;
+        timer._finish  = false;
+        timer._paused  = false;
+        timer._started = true;
     }
 
     // Логическая остановка таймера.
@@ -65,7 +134,17 @@ namespace other::time::timer
         if (it == _timerList.end())
             return;
 
-        it->second._finish = true;
+        TimerInfo& timer = it->second;
+        if (timer._finish)
+            return;
+
+        // Если таймер уже был запущен, фиксируем точку заморозки ElapsedTime().
+        if (timer._started)
+        {
+            timer._finishedAt = timer._paused ? timer._pausedAt : NowForKind(timer._endTime.Kind());
+        }
+
+        timer._finish = true;
     }
 
     // Приостанавливает работу таймера.
@@ -75,7 +154,14 @@ namespace other::time::timer
         if (it == _timerList.end())
             return;
 
-        it->second._paused = true;
+        TimerInfo& timer = it->second;
+        // Игнорируем паузу, если таймер завершён, ещё не запускался или уже находится на паузе.
+        if (timer._finish || !timer._started || timer._paused)
+            return;
+
+        // Фиксируем момент постановки на паузу для последующего сдвига _endTime и заморозки ElapsedTime().
+        timer._pausedAt = NowForKind(timer._endTime.Kind());
+        timer._paused   = true;
     }
 
     // Возобновляет работу ранее приостановленного таймера.
@@ -89,7 +175,29 @@ namespace other::time::timer
         if (timer._finish)
             return;
 
-        timer._paused = false;
+        // Если таймер ещё ни разу не запускался — активируем его без сдвига _endTime.
+        if (!timer._started)
+        {
+            timer._started     = true;
+            timer._paused      = false;
+            timer._pausedAt    = DateTime::Zero;
+            timer._pausedTicks = 0;
+            return;
+        }
+
+        // Если таймер уже активен (не на паузе) — повторный вызов игнорируем.
+        if (!timer._paused)
+            return;
+
+        // Вычисляем длительность текущей паузы в тиках.
+        const DateTime now = NowForKind(timer._endTime.Kind());
+        const int64_t pauseDurationTicks = (now > timer._pausedAt) ? (now.Ticks() - timer._pausedAt.Ticks()) : 0LL;
+
+        // Накапливаем суммарное время пауз и сдвигаем дедлайн срабатывания _endTime вперёд.
+        timer._pausedTicks += pauseDurationTicks;
+        timer._endTime      = timer._endTime.AddTicks(pauseDurationTicks);
+        timer._pausedAt     = DateTime::Zero;
+        timer._paused       = false;
     }
 
     // Проверяет таймаут, обновляет флаги и возвращает колбэк для безопасного вызова вне мьютекса.
@@ -100,18 +208,20 @@ namespace other::time::timer
             return nullptr;
 
         TimerInfo& timer = it->second;
-        if (timer._finish || timer._paused)
+        if (timer._finish || timer._paused || !timer._started)
             return nullptr;
 
-        DateTime now = (timer._endTime.Kind() == DateTimeKind::Local) ? DateTime::Now() : DateTime::UtcNow();
+        // Выбираем текущее время в том же DateTimeKind, что и нормализованные границы таймера.
+        const DateTime now = NowForKind(timer._endTime.Kind());
 
         if (now < timer._startTime)
             return nullptr;
 
         if (now >= timer._endTime)
         {
-            // Помечаем таймер завершенным до вызова колбэка (и даже если колбэк == nullptr).
-            timer._finish = true;
+            // Помечаем таймер завершенным до вызова колбэка и фиксируем время завершения.
+            timer._finish     = true;
+            timer._finishedAt = now;
 
             if (timer._callable && !timer._called)
             {
@@ -144,7 +254,7 @@ namespace other::time::timer
         }
     }
 
-    // Возвращает время, прошедшее с момента старта таймера.
+    // Возвращает время, прошедшее с момента старта таймера (за вычетом пауз).
     TimeSpan Timer::ElapsedTime(uint64_t id) const
     {
         const auto it = _timerList.find(id);
@@ -152,12 +262,32 @@ namespace other::time::timer
             return TimeSpan::Zero;
 
         const TimerInfo& timer = it->second;
-        DateTime now = (timer._endTime.Kind() == DateTimeKind::Local) ? DateTime::Now() : DateTime::UtcNow();
-
-        if (now < timer._startTime)
+        // До первого запуска таймера прошедшее время всегда равно нулю.
+        if (!timer._started)
             return TimeSpan::Zero;
 
-        return TimeSpan(now.Ticks() - timer._startTime.Ticks());
+        // Выбираем опорную точку времени: момент завершения, момент паузы или текущее время.
+        DateTime refTime;
+        if (timer._finish)
+        {
+            refTime = timer._finishedAt;
+        }
+        else if (timer._paused)
+        {
+            refTime = timer._pausedAt;
+        }
+        else
+        {
+            refTime = NowForKind(timer._endTime.Kind());
+        }
+
+        // Если опорная точка раньше времени старта — возвращаем ноль.
+        if (refTime <= timer._startTime)
+            return TimeSpan::Zero;
+
+        // Вычитаем накопленное время пауз и защищаемся от отрицательного значения.
+        const int64_t elapsedTicks = (refTime.Ticks() - timer._startTime.Ticks()) - timer._pausedTicks;
+        return (elapsedTicks > 0) ? TimeSpan(elapsedTicks) : TimeSpan::Zero;
     }
 
     // Возвращает время, оставшееся до срабатывания таймера.
@@ -168,10 +298,10 @@ namespace other::time::timer
             return TimeSpan::Zero;
 
         const TimerInfo& timer = it->second;
-        if (timer._finish || timer._paused)
+        if (timer._finish || timer._paused || !timer._started)
             return TimeSpan::Zero;
 
-        DateTime now = (timer._endTime.Kind() == DateTimeKind::Local) ? DateTime::Now() : DateTime::UtcNow();
+        const DateTime now = NowForKind(timer._endTime.Kind());
 
         if (now >= timer._endTime)
             return TimeSpan::Zero;
@@ -201,7 +331,7 @@ namespace other::time::timer
     // Возвращает общее количество созданных таймеров.
     uint64_t Timer::TotalTimersCreated() const
     {
-        return _timerId;
+        return _totalCreated;
     }
 
     // Ищет идентификатор таймера по его текстовому названию.

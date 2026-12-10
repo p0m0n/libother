@@ -3,16 +3,26 @@
 
 #include "Define.h"
 
+#include <charconv>
+#include <concepts>
+
 
 namespace other::utils
 {
     /**
-     * @brief Создает таблицу быстрого поиска (Lookup Table).
-     * Заполняет фиксированный массив из 256 элементов индексами символов алфавита (или -1).
+     * @brief Создаёт таблицу быстрого обратного поиска (Lookup Table) по алфавиту.
+     *
+     * Заполняет массив из 256 элементов значениями `-1`, после чего для каждого символа алфавита
+     * записывает его индекс `0..effectiveSize-1` по коду байта.
+     * @param [in]  input  Строка алфавита.
+     * @param [in]  size   Число символов алфавита для индексации (ограничивается сверху длиной `input.size()`).
+     * @param [out] result Указатель на буфер из 256 элементов типа `int16_t`.
+     * @return `true` при успехе; `false`, если `result == nullptr` или эффективный размер алфавита превышает `256`.
+     * @note Гарантированно не выбрасывает исключений (`noexcept`).
      */
-    void BuildInverseMap(const std::string& input, size_t size, int8_t* result);
-	
-	/**
+    bool BuildInverseMap(const std::string& input, size_t size, int16_t* result) noexcept;
+
+    /**
      * @brief Настраивает консоль процесса для корректного ввода и вывода текста в кодировке UTF-8.
      *
      * Рекомендуется вызывать один раз в самом начале `main()` до первого обращения к `std::cout` / `std::cerr`.
@@ -77,93 +87,105 @@ namespace other::utils
     /** @brief Templates Global. */
     namespace hpp
     {
-        // Строго парсит строку как знаковое целое типа T (без мусора в хвосте и с проверкой границ).
+        /**
+         * @brief Строго и локально-независимо парсит строку как знаковое целое число типа `T`.
+         *
+         * Использует `std::from_chars` (основание 10), отклоняя ведущие и хвостовые пробелы,
+         * посторонние символы и выход за диапазон типа `T`.
+         * @tparam T Знаковый целочисленный тип (удовлетворяет `std::signed_integral<T>`).
+         * @param [in]  line     Исходная строка с десятичным числом.
+         * @param [out] outValue Выходное значение (не изменяется при ошибке).
+         * @return `true` при успешном разборе всей строки; `false` при ошибке формата или переполнении.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
         template <typename T>
+        requires (std::signed_integral<T>)
         bool ParseSignedInt(const std::string& line, T& outValue) noexcept
         {
             if (line.empty())
                 return false;
-            try
-            {
-                size_t idx = 0;
-                long long parsed = std::stoll(line, &idx, 10);
-                if (idx != line.length())
-                    return false;
-                if (parsed < static_cast<long long>(std::numeric_limits<T>::min()) ||
-                    parsed > static_cast<long long>(std::numeric_limits<T>::max()))
-                    return false;
 
-                outValue = static_cast<T>(parsed);
-                return true;
-            }
-            catch (...)
-            {
+            T parsed{};
+            const char* const begin = line.data();
+            const char* const end   = begin + line.size();
+            const auto [ptr, ec]    = std::from_chars(begin, end, parsed, 10);
+
+            if (ec != std::errc{} || ptr != end)
                 return false;
-            }
+
+            outValue = parsed;
+            return true;
         }
 
-        // Строго парсит строку как беззнаковое целое типа T (отклоняет '-' даже после ведущих пробелов).
+        /**
+         * @brief Строго и локально-независимо парсит строку как беззнаковое целое число типа `T`.
+         *
+         * Использует `std::from_chars` (основание 10), отклоняя знак `'-'`, ведущие и хвостовые пробелы,
+         * посторонние символы и выход за диапазон типа `T`.
+         * @tparam T Беззнаковый целочисленный тип, отличный от `bool`.
+         * @param [in]  line     Исходная строка с десятичным числом.
+         * @param [out] outValue Выходное значение (не изменяется при ошибке).
+         * @return `true` при успешном разборе всей строки; `false` при ошибке формата или переполнении.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
         template <typename T>
+        requires (std::unsigned_integral<T> && !std::same_as<std::remove_cv_t<T>, bool>)
         bool ParseUnsignedInt(const std::string& line, T& outValue) noexcept
         {
             if (line.empty())
                 return false;
 
-            // Отклоняем ведущий минус: std::stoull иначе молча обернёт "-1" в UINT64_MAX.
-            for (char ch : line)
-            {
-                if (!std::isspace(static_cast<unsigned char>(ch)))
-                {
-                    if (ch == '-')
-                        return false;
-                    break;
-                }
-            }
+            T parsed{};
+            const char* const begin = line.data();
+            const char* const end   = begin + line.size();
+            const auto [ptr, ec]    = std::from_chars(begin, end, parsed, 10);
 
-            try
-            {
-                size_t idx = 0;
-                unsigned long long parsed = std::stoull(line, &idx, 10);
-                if (idx != line.length())
-                    return false;
-                if (parsed > static_cast<unsigned long long>(std::numeric_limits<T>::max()))
-                    return false;
-
-                outValue = static_cast<T>(parsed);
-                return true;
-            }
-            catch (...)
-            {
+            if (ec != std::errc{} || ptr != end)
                 return false;
-            }
+
+            outValue = parsed;
+            return true;
         }
 
-        // Строго парсит конечное вещественное число в классической C-локали (NaN, Inf и лишний хвост отклоняются).
+        /**
+         * @brief Строго и локально-независимо парсит конечное вещественное число типа `T`.
+         *
+         * Использует `std::from_chars` (классическая C-локаль с точкой `'.'`), отклоняя `NaN`, `Inf`,
+         * ведущие и хвостовые пробелы, а также любые посторонние символы.
+         * @tparam T Тип с плавающей точкой (удовлетворяет `std::floating_point<T>`).
+         * @param [in]  line     Исходная строка с вещественным числом.
+         * @param [out] outValue Выходное значение (не изменяется при ошибке).
+         * @return `true` при успешном разборе конечного числа; `false` при ошибке формата, `NaN`/`Inf` или переполнении.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
         template <typename T>
+        requires (std::floating_point<T>)
         bool ParseFiniteFloat(const std::string& line, T& outValue) noexcept
         {
             if (line.empty())
                 return false;
-            try
-            {
-                std::istringstream iss(line);
-                iss.imbue(std::locale::classic());
 
-                T parsed{};
-                if (!(iss >> parsed) || !iss.eof() || !std::isfinite(parsed))
-                    return false;
+            T parsed{};
+            const char* const begin = line.data();
+            const char* const end   = begin + line.size();
+            const auto [ptr, ec]    = std::from_chars(begin, end, parsed);
 
-                outValue = parsed;
-                return true;
-            }
-            catch (...)
-            {
+            if (ec != std::errc{} || ptr != end || !std::isfinite(parsed))
                 return false;
-            }
+
+            outValue = parsed;
+            return true;
         }
 
-        // Форматирует вещественное число в классической C-локали с заданной точностью и завершающим '\n'.
+        /**
+         * @brief Форматирует вещественное число в классической C-локали с заданной точностью и завершающим `'\n'`.
+         * @tparam T Тип с плавающей точкой (удовлетворяет `std::floating_point<T>`).
+         * @param [in] value     Форматируемое число.
+         * @param [in] precision Число значащих цифр для `std::setprecision`.
+         * @return Отформатированная строка с завершающим переводом строки `'\n'`.
+         */
         template <typename T>
+        requires (std::floating_point<T>)
         std::string FormatFloatLine(T value, int precision)
         {
             std::ostringstream oss;

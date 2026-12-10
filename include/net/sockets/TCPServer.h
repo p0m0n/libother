@@ -130,7 +130,13 @@ namespace other::net::sockets
         ServerConfig                              _config;             ///< Активная конфигурация сервера.
         bool                                      _isListening;        ///< Флаг активности прослушивания (`Bind` + `Listen` выполнены).
         bool                                      _listenerRegistered; ///< Зарегистрирован ли `_socket` в `_selector` для Event Loop.
+        bool                                      _listenerPaused;     ///< Приостановлено ли наблюдение за `_socket` из-за `SOCK_EMFILE`/`SOCK_ENFILE`.
         std::atomic<bool>                         _stopRequested;      ///< Потокобезопасный флаг запроса остановки цикла `Run()`.
+        Socket                                    _wakeupSocket;       ///< Неблокирующий дескриптор пробуждения Event Loop (`eventfd` на Linux / loopback UDP на Windows).
+#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
+        Socket                                    _wakeupWriteSocket;  ///< Пишущий loopback UDP-сокет для мгновенного пробуждения `WSAPoll()` на Windows.
+#endif
+        std::atomic<socket_t>                     _wakeupSignalHandle; ///< Потокобезопасный дескриптор для отправки сигнала пробуждения из `RequestStop()`.
 
         ClientId                                  _nextClientId;       ///< Монотонный генератор уникальных `ClientId`.
         std::unordered_map<ClientId, ClientEntry> _clients;            ///< Хранилище активных клиентов (адреса `ClientEntry::socket` стабильны при вставке/удалении).
@@ -146,7 +152,27 @@ namespace other::net::sockets
 
     protected:
         /**
-         * @brief Внутренний помощник: регистрирует слушающий `_socket` в `_selector` в неблокирующем режиме.
+         * @brief Внутренний помощник: инициализирует механизм пробуждения Event Loop (`eventfd` на Linux / loopback UDP на Windows).
+         * @note Гарантированно не выбрасывает исключений (`noexcept`). Безопасен при повторном вызове.
+         */
+        void InitWakeup() noexcept;
+        /**
+         * @brief Внутренний помощник: потокобезопасно отправляет сигнал пробуждения в `_wakeupSignalHandle` для мгновенного выхода из `Poll()`.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`). Безопасен для вызова из другого потока.
+         */
+        void SignalWakeup() noexcept;
+        /**
+         * @brief Внутренний помощник: вычитывает накопившиеся сигналы пробуждения из `_wakeupSocket`.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
+        void DrainWakeup() noexcept;
+        /**
+         * @brief Внутренний помощник: обнуляет `_wakeupSignalHandle` и закрывает системные дескрипторы пробуждения.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
+        void CleanupWakeup() noexcept;
+        /**
+         * @brief Внутренний помощник: регистрирует слушающий `_socket` и `_wakeupSocket` в `_selector` в неблокирующем режиме.
          * @return `true` при успехе; `false` при ошибке перевода в неблокирующий режим или регистрации в `_selector`.
          * @note Исключения не выбрасывает (`noexcept`).
          */

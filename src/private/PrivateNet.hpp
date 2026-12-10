@@ -22,7 +22,7 @@
 #ifndef LIBOTHER_PRIVATENET_HPP
 #define LIBOTHER_PRIVATENET_HPP
 
-#include "Define.h"
+#include "SocketDefines.h"
 
 
 namespace other
@@ -120,6 +120,10 @@ namespace other
                 // Для Dual-Stack IPv6-сокета упаковываем IPv4 в формат ::ffff:a.b.c.d.
                 if (sockFamily == AF_INET6 && dualMode && srcAddr->sa_family == AF_INET)
                 {
+                    // Проверяем достаточность длины исходного буфера перед приведением к sockaddr_in.
+                    if (static_cast<size_t>(srcLen) < sizeof(sockaddr_in))
+                        return false;
+
                     const sockaddr_in* ipv4 = reinterpret_cast<const sockaddr_in*>(srcAddr);
                     sockaddr_in6* ipv6 = reinterpret_cast<sockaddr_in6*>(&outAddr);
 
@@ -201,7 +205,10 @@ namespace other
                         const auto now = Clock::now();
                         if (now >= deadline)
                             return 0;
-                        remainingMs = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count());
+                        // Округляем остаток вверх до целых миллисекунд, чтобы субмиллисекундный остаток не превратился в 0.
+                        const auto remMs = std::chrono::ceil<std::chrono::milliseconds>(deadline - now).count();
+                        constexpr int maxInt = std::numeric_limits<int>::max();
+                        remainingMs = (remMs > maxInt) ? maxInt : static_cast<int>(remMs);
                     }
                 }
 #endif
@@ -210,39 +217,29 @@ namespace other
             /**
              * @brief Переводит интервал TCP Keep-Alive из секунд в единицы измерения текущей ОС для `setsockopt`.
              *
-             * На Windows переводит секунды в миллисекунды с проверкой на переполнение `int`;
-             * на Linux/POSIX возвращает значение в секундах без изменений.
+             * Опции `TCP_KEEPIDLE` и `TCP_KEEPINTVL` принимают значение в секундах как на Windows (Winsock2),
+             * так и на Linux/POSIX, поэтому значение передаётся без масштабирования.
              * @param [in] seconds Желаемый интервал в секундах (должен быть `> 0`).
-             * @return Интервал в платформенных единицах (`> 0` при корректном входе) либо `-1` на Windows,
-             *         если умножение на `1000` приводит к переполнению типа `int`.
+             * @return Интервал в секундах (`seconds`) либо `-1`, если `seconds <= 0`.
              * @note Гарантированно не выбрасывает исключений (`noexcept`).
              */
             inline int ToPlatformKeepAliveInterval(int seconds) noexcept
             {
-#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
-                constexpr int maxSec = std::numeric_limits<int>::max() / 1000;
-                return (seconds > maxSec) ? -1 : (seconds * 1000);
-#else
-                return seconds;
-#endif
+                return (seconds > 0) ? seconds : -1;
             }
 
             /**
              * @brief Переводит интервал TCP Keep-Alive из платформенных единиц `getsockopt` обратно в секунды.
              *
-             * На Windows выполняет целочисленное деление миллисекунд на `1000`;
-             * на Linux/POSIX возвращает значение в секундах без изменений.
+             * Опции `TCP_KEEPIDLE` и `TCP_KEEPINTVL` возвращают значение в секундах как на Windows,
+             * так и на Linux/POSIX.
              * @param [in] rawValue Сырое значение интервала, полученное от операционной системы.
              * @return Значение интервала в целых секундах.
              * @note Гарантированно не выбрасывает исключений (`noexcept`).
              */
             inline int FromPlatformKeepAliveInterval(int rawValue) noexcept
             {
-#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
-                return rawValue / 1000;
-#else
                 return rawValue;
-#endif
             }
 
         } // !End namespace sockets

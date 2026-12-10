@@ -4,6 +4,7 @@
 
 // Подключаем общий базовый заголовок библиотеки.
 #include "Define.h"
+#include <cstdlib>
 
 
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
@@ -110,6 +111,21 @@ namespace other::net::sockets
         WSAInitializer(WSAInitializer&&) = delete;
         WSAInitializer& operator=(WSAInitializer&&) = delete;
     };
+
+    /**
+     * @brief Гарантирует однократную потокобезопасную инициализацию сетевой подсистемы Winsock2 на Windows.
+     *
+     * Использует локальный статический экземпляр `WSAInitializer` (Meyers singleton), что исключает
+     * проблемы порядка статической инициализации/разрушения и вызов `WSAStartup()` под блокировкой
+     * загрузчика DLL. На Linux является пустой операцией.
+     * @note Гарантированно не выбрасывает исключений (`noexcept`).
+     */
+    inline void EnsureWSAInitialized() noexcept
+    {
+        // Потокобезопасная однократная инициализация Winsock2 при первом обращении.
+        static const WSAInitializer instance;
+        LIBOTHER_UNUSED(instance);
+    }
 
 ////////////////////////////////////////////////////////////////////////
 ///  УНИФИЦИРОВАННЫЙ СПИСОК СИСТЕМНЫХ, СЕТЕВЫХ И ИНТЕРНЕТ-ОШИБОК     ///

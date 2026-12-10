@@ -24,16 +24,15 @@ namespace other::net::sockets
         return true;
     }
 
-    // Применяет таймауты и флаги TCP_NODELAY / SO_KEEPALIVE к активному сокету.
+    // Применяет таймауты и флаги TCP_NODELAY / SO_KEEPALIVE к активному сокету (включая их отключение).
     void TCPClient::ApplyPostConnectOptions() noexcept
     {
         if (!_socket.IsCreated())
             return;
 
-        if (_config.noDelay)
-            _socket.SetNoDelay(true);
-        if (_config.keepAlive)
-            _socket.SetKeepAlive(true);
+        // Применяем оба флага безусловно, чтобы через SetConfig() можно было как включать, так и выключать опции.
+        _socket.SetNoDelay(_config.noDelay);
+        _socket.SetKeepAlive(_config.keepAlive);
         if (_config.recvTimeoutMs >= -1)
             _socket.SetRecvTimeout(_config.recvTimeoutMs);
         if (_config.sendTimeoutMs >= -1)
@@ -163,7 +162,16 @@ namespace other::net::sockets
         if (_socket.IsCreated() && !_boundLocally)
             _socket.Close();
 
-        if (!_socket.IsCreated())
+        if (_socket.IsCreated() && _boundLocally)
+        {
+            // Проверяем, что семейство привязанного через BindLocal() сокета совпадает с целевым family.
+            if (_socket.AddressFamily() != family)
+            {
+                SET_NET_ERROR(SOCK_EAFNOSUPPORT);
+                return false;
+            }
+        }
+        else if (!_socket.IsCreated())
         {
             if (!CreateAndConfigureSocket(family))
                 return false;
@@ -215,17 +223,24 @@ namespace other::net::sockets
             return false;
         }
 
-        if (!_socket.IsCreated())
-        {
-            const int family = (host.find(':') != std::string::npos) ? AF_INET6 : AF_INET;
-            if (!CreateAndConfigureSocket(family))
-                return false;
-        }
+        // Закрываем любой ранее открытый сокет, чтобы гарантированно создать свежий дескриптор нужного семейства.
+        if (_socket.IsCreated())
+            _socket.Close();
+        _boundLocally = false;
+
+        const int family = (host.find(':') != std::string::npos) ? AF_INET6 : AF_INET;
+        if (!CreateAndConfigureSocket(family))
+            return false;
 
         _socket.SetReuseAddress(true);
 
         if (!_socket.Bind(host, port))
+        {
+            const int err = GET_NET_ERROR();
+            _socket.Close();
+            SET_NET_ERROR(err);
             return false;
+        }
 
         _boundLocally = true;
         return true;
@@ -405,7 +420,8 @@ namespace other::net::sockets
             return false;
         }
 
-        const uint32_t effectiveLimit = static_cast<uint32_t>((maxPacketSize > 0) ? maxPacketSize : _config.maxPacketSize);
+        // Сравниваем лимит в size_t без усечения _config.maxPacketSize до uint32_t.
+        const size_t effectiveLimit = (maxPacketSize > 0) ? static_cast<size_t>(maxPacketSize) : _config.maxPacketSize;
 
         // вычитываем 4-байтный заголовок длины пакета.
         uint32_t netSize = 0;
@@ -414,7 +430,7 @@ namespace other::net::sockets
 
         // декодируем длину из Big-Endian и сверяем с лимитом (защита от DoS / OOM).
         const uint32_t payloadSize = ntohl(netSize);
-        if (payloadSize > effectiveLimit || payloadSize > static_cast<uint32_t>(std::numeric_limits<int>::max()))
+        if (static_cast<size_t>(payloadSize) > effectiveLimit || payloadSize > static_cast<uint32_t>(std::numeric_limits<int>::max()))
         {
             SET_NET_ERROR(SOCK_EMSGSIZE);
             return false;

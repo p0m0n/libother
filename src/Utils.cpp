@@ -2,16 +2,112 @@
 
 namespace other
 {
-    void utils::BuildInverseMap(const std::string& input, size_t size, int8_t* result)
+    namespace
     {
-        std::fill(result, result + 256, -1);
-        for (size_t i = 0; i < size; i++)
+        // Шаблонный помощник кодирования последовательности 16-битных единиц UTF-16 (char16_t или 2-байтный wchar_t) в UTF-8 без reinterpret_cast.
+        template <typename CharT>
+        bool EncodeUtf16UnitsToUtf8(std::basic_string_view<CharT> input, std::string& output)
         {
-            result[static_cast<uint8_t>(input[i])] = static_cast<int8_t>(i);
+            // Очищаем выходную строку и заранее резервируем память.
+            output.clear();
+            output.reserve(input.size());
+
+            // Проходим по всем 16-битным кодовым единицам входной строки.
+            for (size_t i = 0; i < input.size(); ++i)
+            {
+                // Преобразуем текущую кодовую единицу в беззнаковое 16-битное значение.
+                const uint16_t unit = static_cast<uint16_t>(input[i]);
+                char32_t cp = 0;
+
+                if (unit >= 0xD800U && unit <= 0xDBFFU)
+                {
+                    // Старший суррогат обязан сопровождаться младшим суррогатом (0xDC00..0xDFFF).
+                    if (i + 1 >= input.size())
+                    {
+                        output.clear();
+                        return false;
+                    }
+                    // Считываем следующую кодовую единицу как младший суррогат.
+                    const uint16_t low = static_cast<uint16_t>(input[++i]);
+                    if (low < 0xDC00U || low > 0xDFFFU)
+                    {
+                        output.clear();
+                        return false;
+                    }
+                    // Собираем полную кодовую точку Unicode из суррогатной пары.
+                    cp = 0x10000U + ((static_cast<char32_t>(unit - 0xD800U) << 10) |
+                        static_cast<char32_t>(low - 0xDC00U));
+                }
+                else if (unit >= 0xDC00U && unit <= 0xDFFFU)
+                {
+                    // Одиночный младший суррогат недопустим.
+                    output.clear();
+                    return false;
+                }
+                else
+                {
+                    // Обычный символ из Basic Multilingual Plane.
+                    cp = static_cast<char32_t>(unit);
+                }
+
+                // Кодируем полученную кодовую точку в UTF-8 и дописываем в результат.
+                if (!utils::utf8::Utf8EncodeCodePoint(cp, output))
+                {
+                    output.clear();
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // Шаблонный помощник кодирования последовательности 32-битных единиц UTF-32 (char32_t или 4-байтный wchar_t) в UTF-8 без reinterpret_cast.
+        template <typename CharT>
+        bool EncodeUtf32UnitsToUtf8(std::basic_string_view<CharT> input, std::string& output)
+        {
+            // Очищаем выходную строку и заранее резервируем память.
+            output.clear();
+            output.reserve(input.size());
+
+            // Кодируем каждую кодовую точку напрямую через static_cast<char32_t>.
+            for (CharT ch : input)
+            {
+                if (!utils::utf8::Utf8EncodeCodePoint(static_cast<char32_t>(ch), output))
+                {
+                    output.clear();
+                    return false;
+                }
+            }
+            return true;
         }
     }
-	
-	// Переключает кодовую страницу консоли на UTF-8 на Windows (на Linux не требуется).
+
+    // Заполняет таблицу обратного поиска индексами символов алфавита (или -1) с проверкой границ.
+    bool utils::BuildInverseMap(const std::string& input, size_t size, int16_t* result) noexcept
+    {
+        // Отклоняем нулевой указатель на выходной массив.
+        if (result == nullptr)
+            return false;
+
+        // Инициализируем все 256 записей таблицы значением -1 (символ не найден).
+        std::fill(result, result + 256, static_cast<int16_t>(-1));
+
+        // Ограничиваем число обрабатываемых символов реальной длиной строки алфавита.
+        const size_t effectiveSize = (size < input.size()) ? size : input.size();
+
+        // Отклоняем алфавиты, размер которых превышает 256 символов.
+        if (effectiveSize > 256)
+            return false;
+
+        // Записываем индекс каждого символа алфавита в ячейку по его беззнаковому коду байта.
+        for (size_t i = 0; i < effectiveSize; ++i)
+        {
+            result[static_cast<uint8_t>(input[i])] = static_cast<int16_t>(i);
+        }
+
+        return true;
+    }
+
+    // Переключает кодовую страницу консоли на UTF-8 на Windows (на Linux не требуется).
     void utils::InitConsoleUtf8() noexcept
     {
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
@@ -162,17 +258,7 @@ namespace other
     // Кодирует строку UTF-32 (std::u32string_view) в UTF-8 (std::string).
     bool utils::utf8::Utf32ToUtf8(std::u32string_view input, std::string& output)
     {
-        output.clear();
-        output.reserve(input.size());
-        for (char32_t cp : input)
-        {
-            if (!Utf8EncodeCodePoint(cp, output))
-            {
-                output.clear();
-                return false;
-            }
-        }
-        return true;
+        return EncodeUtf32UnitsToUtf8(input, output);
     }
 
     // Декодирует строку UTF-8 (std::string_view) в UTF-32 (std::u32string).
@@ -197,49 +283,7 @@ namespace other
     // Кодирует строку UTF-16 (std::u16string_view, включая суррогатные пары) в UTF-8.
     bool utils::utf8::Utf16ToUtf8(std::u16string_view input, std::string& output)
     {
-        output.clear();
-        output.reserve(input.size());
-
-        for (size_t i = 0; i < input.size(); ++i)
-        {
-            const char16_t unit = input[i];
-            char32_t cp = 0;
-
-            if (unit >= 0xD800U && unit <= 0xDBFFU)
-            {
-                // Старший суррогат: обязан сопровождаться младшим суррогатом (0xDC00..0xDFFF).
-                if (i + 1 >= input.size())
-                {
-                    output.clear();
-                    return false;
-                }
-                const char16_t low = input[++i];
-                if (low < 0xDC00U || low > 0xDFFFU)
-                {
-                    output.clear();
-                    return false;
-                }
-                cp = 0x10000U + ((static_cast<char32_t>(unit - 0xD800U) << 10) |
-                    static_cast<char32_t>(low - 0xDC00U));
-            }
-            else if (unit >= 0xDC00U && unit <= 0xDFFFU)
-            {
-                // Одиночный младший суррогат недопустим.
-                output.clear();
-                return false;
-            }
-            else
-            {
-                cp = static_cast<char32_t>(unit);
-            }
-
-            if (!Utf8EncodeCodePoint(cp, output))
-            {
-                output.clear();
-                return false;
-            }
-        }
-        return true;
+        return EncodeUtf16UnitsToUtf8(input, output);
     }
 
     // Декодирует строку UTF-8 (std::string_view) в UTF-16 (std::u16string, с суррогатными парами).
@@ -276,21 +320,25 @@ namespace other
     // Кодирует кроссплатформенную широкую строку (std::wstring_view: UTF-16 на Windows, UTF-32 на Linux/macOS) в UTF-8.
     bool utils::utf8::WideToUtf8(std::wstring_view input, std::string& output)
     {
+        // Гарантируем на этапе компиляции, что wchar_t имеет ширину 2 (UTF-16) или 4 (UTF-32) байта.
+        static_assert(sizeof(wchar_t) == 2 || sizeof(wchar_t) == 4, "Unsupported wchar_t size");
+
+        // Итерируем напрямую по wchar_t через шаблонный помощник без нарушения strict aliasing.
         if constexpr (sizeof(wchar_t) == 2)
         {
-            std::u16string_view u16(reinterpret_cast<const char16_t*>(input.data()), input.size());
-            return Utf16ToUtf8(u16, output);
+            return EncodeUtf16UnitsToUtf8(input, output);
         }
         else
         {
-            std::u32string_view u32(reinterpret_cast<const char32_t*>(input.data()), input.size());
-            return Utf32ToUtf8(u32, output);
+            return EncodeUtf32UnitsToUtf8(input, output);
         }
     }
 
     // Декодирует UTF-8 строку в кроссплатформенную std::wstring (UTF-16 на Windows, UTF-32 на Linux/macOS).
     bool utils::utf8::Utf8ToWide(std::string_view input, std::wstring& output)
     {
+        static_assert(sizeof(wchar_t) == 2 || sizeof(wchar_t) == 4, "Unsupported wchar_t size");
+
         output.clear();
         if constexpr (sizeof(wchar_t) == 2)
         {

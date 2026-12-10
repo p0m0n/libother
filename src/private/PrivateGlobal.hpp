@@ -18,16 +18,25 @@
 
 #include "Define.h"
 
+#include <clocale>
+#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_APPLE
+    #include <xlocale.h>
+#elif LIBOTHER_PLATFORM != LIBOTHER_PLATFORM_WINDOWS
+    #include <locale.h>
+#endif
+
 
 namespace other
 {
     /**
      * @class NumericCLocale
-     * @brief Потокобезопасный RAII-синглтон, владеющий дескриптором классической числовой C-локали.
+     * @brief Потокобезопасный синглтон, владеющий дескриптором классической числовой C-локали.
      *
-     * Создаёт системный объект числовой локали `"C"` один раз при первом обращении и автоматически
-     * освобождает его при завершении процесса. Позволяет форматировать и разбирать числа с точкой `'.'`
-     * в качестве десятичного разделителя вне зависимости от региональных настроек приложения.
+     * Создаёт системный объект числовой локали `"C"` один раз при первом обращении и хранит его
+     * в бессмертном (immortal) объекте в куче до завершения процесса ОС, исключая ошибки порядка
+     * разрушения статических объектов (Static Destruction Order Fiasco / UAF). Позволяет форматировать
+     * и разбирать числа с точкой `'.'` в качестве десятичного разделителя вне зависимости от
+     * региональных настроек приложения.
      *
      * Копирование запрещено; экземпляр доступен только через статический метод `Instance()`.
      */
@@ -73,14 +82,15 @@ namespace other
         NumericCLocale& operator=(const NumericCLocale&) = delete;
 
         /**
-         * @brief Возвращает единственный экземпляр `NumericCLocale` для текущего процесса.
+         * @brief Возвращает единственный бессмертный экземпляр `NumericCLocale` для текущего процесса.
          * @return Константная ссылка на потокобезопасно инициализированный синглтон `NumericCLocale`.
-         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         * @note Размещается в куче без деструктора при завершении процесса, чтобы предотвратить
+         *       обращение к освобождённой памяти (UAF) из других статических деструкторов.
          */
         static const NumericCLocale& Instance() noexcept
         {
-            static const NumericCLocale instance;
-            return instance;
+            static const NumericCLocale* const instance = new NumericCLocale();
+            return *instance;
         }
 
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
@@ -142,8 +152,6 @@ namespace other
         ScopedThreadCLocale& operator=(const ScopedThreadCLocale&) = delete;
     };
 #endif
-
-    // ... остальные функции анонимного namespace (ParseSignedInt, ParseUnsignedInt, ParseFiniteFloat, FormatFloatLine) ...
 
 } // !End namespace other
 

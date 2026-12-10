@@ -27,13 +27,15 @@
 #define LIBOTHER_COMPILER_CLANG              3
 
 // Определяем используемый компилятор.
-#ifdef _MSC_VER
-#  define LIBOTHER_COMPILER          LIBOTHER_COMPILER_MICROSOFT
-#elif defined( __INTEL_COMPILER )
+// Intel и Clang проверяются до _MSC_VER и __GNUC__, так как clang-cl и icx могут определять _MSC_VER/__GNUC__ для совместимости.
+#if defined( __INTEL_LLVM_COMPILER ) || defined( __INTEL_COMPILER )
 #  define LIBOTHER_COMPILER          LIBOTHER_COMPILER_INTEL
 #elif defined( __clang__ )
 #  define LIBOTHER_COMPILER          LIBOTHER_COMPILER_CLANG
+// Числовая версия Clang в формате major*10000 + minor*100 + patch.
 #  define CLANG_VERSION (__clang_major__ * 10000 + __clang_minor__ * 100 + __clang_patchlevel__)
+#elif defined( _MSC_VER )
+#  define LIBOTHER_COMPILER          LIBOTHER_COMPILER_MICROSOFT
 #elif defined( __GNUC__ )
 #  define LIBOTHER_COMPILER          LIBOTHER_COMPILER_GNU
 // Числовая версия GCC в формате major*10000 + minor*100 + patch.

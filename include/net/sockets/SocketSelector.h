@@ -107,6 +107,7 @@ namespace other::net::sockets
 
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
         std::vector<pollfd>                  _pollFds;          ///< Плотный массив системных структур `pollfd` для `WSAPoll` (синхронен с `_sockets`).
+        size_t                               _pollCursor;       ///< Курсор кругового обхода `_pollFds` для справедливого извлечения батчей в `Poll()`.
 #else
         int                                  _epollFd;          ///< Системный файловый дескриптор экземпляра `epoll` (`-1`, если не создан).
         std::vector<socket_t>                _handles;          ///< Параллельный массив системных дескрипторов (синхронен с `_sockets`).
@@ -177,13 +178,27 @@ namespace other::net::sockets
          * @return `"epoll"` на Linux или `"WSAPoll"` на Windows.
          * @note Гарантированно не выбрасывает исключений (`noexcept`).
          */
-        static constexpr const char* BackendName() noexcept;
+        static constexpr const char* BackendName() noexcept
+        {
+#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
+            return "WSAPoll";
+#else
+            return "epoll";
+#endif
+        }
         /**
          * @brief Указывает, поддерживает ли активный бэкенд режим Edge-Triggered (`EPOLLET`).
          * @return `true` на Linux (`epoll`), `false` на Windows (`WSAPoll` всегда Level-Triggered).
          * @note Гарантированно не выбрасывает исключений (`noexcept`).
          */
-        static constexpr bool SupportsEdgeTriggered() noexcept;
+        static constexpr bool SupportsEdgeTriggered() noexcept
+        {
+#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
+            return false;
+#else
+            return true;
+#endif
+        }
         /**
          * @brief Заранее резервирует память во всех внутренних контейнерах под `capacity` соединений.
          *

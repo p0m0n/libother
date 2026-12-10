@@ -9,20 +9,38 @@ namespace other::literals
 {
     namespace detail
     {
+        /**
+         * @brief Кодирует строковый литерал в заданный формат Base-N.
+         * @param [in] str  Указатель на байты исходного литерала.
+         * @param [in] len  Длина литерала в байтах.
+         * @param [in] type Тип алгоритма кодирования `BaseType`.
+         * @return Закодированная строка.
+         * @throws std::invalid_argument Если кодирование не удалось (например, некорректный `BaseType`).
+         */
         inline std::string EncodeLiteral(const char* str, std::size_t len, crypt::base::BaseType type)
         {
             const auto* bytes = reinterpret_cast<const uint8_t*>(str);
             std::vector<uint8_t> input(bytes, bytes + len);
             std::string result;
-            crypt::base::Encode(input, result, type);
+            if (!crypt::base::Encode(input, result, type))
+                throw std::invalid_argument("Failed to encode literal with specified BaseType");
             return result;
         }
 
+        /**
+         * @brief Декодирует строковый литерал из заданного формата Base-N в массив байтов.
+         * @param [in] str  Указатель на символы закодированного литерала.
+         * @param [in] len  Длина литерала в символах.
+         * @param [in] type Тип алгоритма декодирования `BaseType`.
+         * @return Декодированный массив байтов.
+         * @throws std::invalid_argument Если входная строка некорректна для заданного `BaseType`.
+         */
         inline std::vector<uint8_t> DecodeLiteral(const char* str, std::size_t len, crypt::base::BaseType type)
         {
             std::string input(str, len);
             std::vector<uint8_t> result;
-            crypt::base::Decode(input, result, type);
+            if (!crypt::base::Decode(input, result, type))
+                throw std::invalid_argument("Failed to decode literal with specified BaseType");
             return result;
         }
     }

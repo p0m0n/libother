@@ -288,6 +288,41 @@ namespace other::time
         oss << std::setfill('0') << std::setw(width) << value;
         return oss.str();
     }
+	
+	// Деление с округлением вниз (к -бесконечности) для корректного преобразования дат до 1970 года.
+    inline int64_t FloorDivInt64(int64_t a, int64_t b)
+    {
+        // Вычисляем стандартное частное и остаток от деления.
+        int64_t q = a / b;
+        int64_t r = a % b;
+        // При ненулевом остатке с другим знаком относительно делителя сдвигаем частное на -1.
+        if (r != 0 && ((r < 0) != (b < 0)))
+        {
+            --q;
+        }
+        return q;
+    }
+
+    // Строгий разбор фиксированного числа ASCII-цифр из строки начиная с позиции offset.
+    inline bool ParseFixedDigits(const std::string& str, size_t offset, size_t count, int& outValue)
+    {
+        // Проверяем допустимость ширины и наличие достаточного количества символов.
+        if (count == 0 || offset + count > str.size())
+            return false;
+
+        // Накапливаем число посимвольно, отвергая любые нецифровые символы.
+        int value = 0;
+        for (size_t i = 0; i < count; ++i)
+        {
+            const char c = str[offset + i];
+            if (c < '0' || c > '9')
+                return false;
+            value = value * 10 + (c - '0');
+        }
+
+        outValue = value;
+        return true;
+    }
 
 }
 

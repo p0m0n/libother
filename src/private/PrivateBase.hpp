@@ -62,6 +62,17 @@ namespace other::crypt
     /** @brief Алфавит Base85 ASCII85 (Adobe, печатные символы ASCII от '!' до 'u'). */
     inline constexpr const char* BASE85_ASCII85_MAP   = "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstu";
 
+    /**
+     * @brief Локально-независимая проверка на стандартный пробельный символ ASCII.
+     * @param [in] ch Проверяемый байт.
+     * @return `true`, если `ch` является одним из `' '`, `'\t'`, `'\r'`, `'\n'`, `'\v'`, `'\f'`.
+     * @note В отличие от `std::isspace`, не зависит от глобальной C-локали процесса.
+     */
+    constexpr bool IsAsciiWhitespace(unsigned char ch) noexcept
+    {
+        return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '\v' || ch == '\f';
+    }
+
 
     ///////////////////////////////////////////////////////////////////////
     ///            ВНУТРЕННИЕ ФУНКЦИИ КОДИРОВАНИЯ И ДЕКОДИРОВАНИЯ       ///
@@ -134,37 +145,41 @@ namespace other::crypt
     /**
      * @brief Выполняет побитовое декодирование строки обратно в массив байтов (Base16, Base32, Base64 и аналоги).
      *
-     * Игнорирует стандартные пробельные символы (`std::isspace`), проверяет корректность символов дополнения `'='`
-     * (допустимы только в конце строки для `bits == 5` и `bits == 6`) и валидирует нулевые биты выравнивания в хвосте.
+     * Игнорирует стандартные пробельные символы ASCII (`IsAsciiWhitespace`), проверяет корректность и
+     * точное количество символов дополнения `'='` (допустимы только в конце строки для `bits == 5` и `bits == 6`)
+     * и валидирует нулевые биты выравнивания в хвосте.
      * @param [in]  input    Входная закодированная строка (если пуста — возвращает `true` и пустой `output`).
      * @param [out] output   Выходной массив декодированных байтов (очищается в начале вызова и при любой ошибке).
-     * @param [in]  alphabet Алфавит декодирования длиной не менее `2^bits` символов.
+     * @param [in]  alphabet Алфавит декодирования длиной от `2^bits` до `256` символов.
      * @param [in]  bits     Количество бит на один входной символ (допустимый диапазон `1..8`).
      * @return `true` при успешном декодировании; `false` при неверных параметрах, неизвестных символах,
-     *         некорректном расположении `'='` или невалидном битовом хвосте.
+     *         некорректном расположении или количестве `'='`, либо невалидном битовом хвосте.
      * @throws std::bad_alloc При нехватке памяти для расширения вектора `output`.
      */
     inline bool InternalDecodeBitwise(const std::string& input, std::vector<uint8_t>& output, const std::string& alphabet, int bits)
     {
         output.clear();
 
-        if (bits < 1 || bits > 8 || alphabet.size() < (size_t(1) << bits))
+        if (bits < 1 || bits > 8 || alphabet.size() < (size_t(1) << bits) || alphabet.size() > 256)
             return false;
 
         if (input.empty())
             return true;
 
-        int8_t map[256];
-        other::utils::BuildInverseMap(alphabet, alphabet.size(), map);
+        int16_t map[256];
+        if (!other::utils::BuildInverseMap(alphabet, alphabet.size(), map))
+            return false;
 
         uint32_t buffer = 0;
         int bufferBits = 0;
         bool seenPadding = false;
+        size_t dataChars = 0;
+        size_t padChars = 0;
 
         for (unsigned char byte : input)
         {
-            // Пропускаем только стандартные пробельные символы (не произвольные управляющие байты).
-            if (std::isspace(byte))
+            // Пропускаем только локально-независимые пробельные символы ASCII.
+            if (IsAsciiWhitespace(byte))
                 continue;
 
             if (byte == '=')
@@ -175,6 +190,7 @@ namespace other::crypt
                     return false;
                 }
                 seenPadding = true;
+                ++padChars;
                 continue;
             }
 
@@ -185,13 +201,14 @@ namespace other::crypt
                 return false;
             }
 
-            const int8_t val = map[byte];
+            const int16_t val = map[byte];
             if (val == -1)
             {
                 output.clear();
                 return false;
             }
 
+            ++dataChars;
             buffer = (buffer << bits) | static_cast<uint32_t>(val);
             bufferBits += bits;
 
@@ -211,6 +228,17 @@ namespace other::crypt
             return false;
         }
 
+        // Если присутствовали символы дополнения '=', проверяем наличие данных и точное выравнивание группы.
+        if (padChars > 0)
+        {
+            const size_t groupSize = (bits == 6) ? 4U : 8U;
+            if (dataChars == 0 || padChars >= groupSize || ((dataChars + padChars) % groupSize) != 0)
+            {
+                output.clear();
+                return false;
+            }
+        }
+
         return true;
     }
 
@@ -221,8 +249,8 @@ namespace other::crypt
      * Каждый ведущий нулевой байт `0x00` на входе сохраняется в начале результата как символ `alphabet[0]`.
      * @param [in]  input    Исходный массив байтов (если пуст — возвращает `true` и пустой `output`).
      * @param [out] output   Выходная закодированная строка (предварительно очищается).
-     * @param [in]  alphabet Алфавит кодирования (должен содержать не менее `2` символов).
-     * @return `true` при успехе; `false`, если длина `alphabet` меньше `2`.
+     * @param [in]  alphabet Алфавит кодирования (должен содержать от `2` до `256` символов).
+     * @return `true` при успехе; `false`, если длина `alphabet` меньше `2` или больше `256`.
      * @note Временная сложность алгоритма составляет $O(N^2)$ от числа входных байтов.
      * @throws std::bad_alloc При нехватке памяти для промежуточного буфера или строки `output`.
      */
@@ -230,7 +258,7 @@ namespace other::crypt
     {
         output.clear();
 
-        if (alphabet.size() < 2)
+        if (alphabet.size() < 2 || alphabet.size() > 256)
             return false;
 
         if (input.empty())
@@ -244,7 +272,12 @@ namespace other::crypt
             zeroCount++;
         }
 
-        std::vector<uint8_t> buffer((input.size() - zeroCount) * 2 + 1, 0);
+        // Точная верхняя оценка числа цифр по основанию base для nonZeroBytes байтов: ceil(N * log_base(256)) + 1.
+        const size_t nonZeroBytes = input.size() - zeroCount;
+        const size_t bufSize = (nonZeroBytes == 0)
+            ? 1U
+            : static_cast<size_t>(std::ceil(static_cast<double>(nonZeroBytes) * std::log(256.0) / std::log(static_cast<double>(base)))) + 1U;
+        std::vector<uint8_t> buffer(bufSize, 0);
 
         for (size_t c = zeroCount; c < input.size(); c++)
         {
@@ -275,8 +308,8 @@ namespace other::crypt
      * Каждый ведущий символ `alphabet[0]` преобразуется обратно в ведущий нулевой байт `0x00`.
      * @param [in]  input    Входная закодированная строка (если пуста — возвращает `true` и пустой `output`).
      * @param [out] output   Выходной массив байтов (очищается в начале вызова и при ошибке).
-     * @param [in]  alphabet Алфавит декодирования (должен содержать не менее `2` символов).
-     * @return `true` при успешном декодировании; `false`, если длина алфавита меньше `2` либо во входной строке
+     * @param [in]  alphabet Алфавит декодирования (должен содержать от `2` до `256` символов).
+     * @return `true` при успешном декодировании; `false`, если длина алфавита вне диапазона `2..256` либо во входной строке
      *         встретился символ, отсутствующий в `alphabet`.
      * @note Временная сложность составляет $O(N^2)$ от длины входной строки.
      * @throws std::bad_alloc При нехватке памяти для промежуточного буфера или вектора `output`.
@@ -285,14 +318,15 @@ namespace other::crypt
     {
         output.clear();
 
-        if (alphabet.size() < 2)
+        if (alphabet.size() < 2 || alphabet.size() > 256)
             return false;
 
         if (input.empty())
             return true;
 
-        int8_t map[256];
-        other::utils::BuildInverseMap(alphabet, alphabet.size(), map);
+        int16_t map[256];
+        if (!other::utils::BuildInverseMap(alphabet, alphabet.size(), map))
+            return false;
 
         const int base = static_cast<int>(alphabet.size());
 
@@ -378,8 +412,8 @@ namespace other::crypt
      * контролируя переполнение значений (`> 0xFFFF` для 3 символов и `> 0xFF` для 2 символов).
      * @param [in]  input    Входная закодированная строка Base45 (если пуста — возвращает `true` и пустой `output`).
      * @param [out] output   Выходной массив декодированных байтов (очищается в начале вызова и при ошибке).
-     * @param [in]  alphabet Алфавит Base45 длиной не менее `45` символов.
-     * @return `true` при успешном декодировании; `false` при коротком алфавите, одиночном неполном символе в хвосте,
+     * @param [in]  alphabet Алфавит Base45 длиной от `45` до `256` символов.
+     * @return `true` при успешном декодировании; `false` при некорректном алфавите, одиночном неполном символе в хвосте,
      *         неизвестном символе или переполнении декодированного блока.
      * @throws std::bad_alloc При нехватке памяти для расширения вектора `output`.
      */
@@ -387,14 +421,15 @@ namespace other::crypt
     {
         output.clear();
 
-        if (alphabet.size() < 45)
+        if (alphabet.size() < 45 || alphabet.size() > 256)
             return false;
 
         if (input.empty())
             return true;
 
-        int8_t map[256];
-        other::utils::BuildInverseMap(alphabet, alphabet.size(), map);
+        int16_t map[256];
+        if (!other::utils::BuildInverseMap(alphabet, alphabet.size(), map))
+            return false;
 
         size_t i = 0;
         while (i < input.size())
@@ -526,14 +561,14 @@ namespace other::crypt
     /**
      * @brief Выполняет блочное декодирование строки семейства Base85 (ASCII85 / Z85).
      *
-     * Игнорирует стандартные пробельные символы (`std::isspace`), поддерживает распаковку `'z'` в четыре
+     * Игнорирует стандартные пробельные символы ASCII (`IsAsciiWhitespace`), поддерживает распаковку `'z'` в четыре
      * нулевых байта в режиме ASCII85 и проверяет переполнение 32-битного значения (`> 0xFFFFFFFF`).
      * @param [in]  input     Входная закодированная строка Base85 (если пуста — возвращает `true` и пустой `output`).
      * @param [out] output    Выходной массив декодированных байтов (очищается в начале вызова и при ошибке).
-     * @param [in]  alphabet  Алфавит Base85 длиной не менее `85` символов.
+     * @param [in]  alphabet  Алфавит Base85 длиной от `85` до `256` символов.
      * @param [in]  isAscii85 Если `true` — распознаёт символ `'z'` как сокращение для четырёх нулевых байтов (ASCII85);
      *                        если `false` — обрабатывает `'z'` исключительно как обычный символ алфавита (Z85 / Math).
-     * @return `true` при успешном декодировании; `false` при коротком алфавите, недопустимом символе,
+     * @return `true` при успешном декодировании; `false` при некорректном алфавите, недопустимом символе,
      *         переполнении 32-битного блока или одиночном висячем символе в конце потока.
      * @throws std::bad_alloc При нехватке памяти для расширения вектора `output`.
      */
@@ -541,19 +576,20 @@ namespace other::crypt
     {
         output.clear();
 
-        if (alphabet.size() < 85)
+        if (alphabet.size() < 85 || alphabet.size() > 256)
             return false;
 
         if (input.empty())
             return true;
 
-        int8_t map[256];
-        other::utils::BuildInverseMap(alphabet, alphabet.size(), map);
+        int16_t map[256];
+        if (!other::utils::BuildInverseMap(alphabet, alphabet.size(), map))
+            return false;
 
         size_t i = 0;
         while (i < input.size())
         {
-            if (std::isspace(static_cast<unsigned char>(input[i])))
+            if (IsAsciiWhitespace(static_cast<unsigned char>(input[i])))
             {
                 i++;
                 continue;
@@ -575,7 +611,7 @@ namespace other::crypt
             while (charsInBlock < 5 && i < input.size())
             {
                 const unsigned char curr = static_cast<unsigned char>(input[i++]);
-                if (std::isspace(curr))
+                if (IsAsciiWhitespace(curr))
                     continue;
 
                 const int v = map[curr];

@@ -80,7 +80,7 @@
     #ifndef WIN32_LEAN_AND_MEAN
         #define WIN32_LEAN_AND_MEAN
     #endif
-    
+
     #include <winsock2.h>
     #include <ws2tcpip.h>
     #include <windows.h>
@@ -107,13 +107,14 @@
         #undef _ARRAYSIZE
     #endif
 
-    // Перенаправление на безопасные (secure) версии функций ввода/вывода MSVC.
-    // Внимание: для спецификаторов %s/%c/%[ у sscanf_s отличается сигнатура (требуется размер буфера).
-    #define m_sscanf sscanf_s
+    // На Windows используем стандартный std::sscanf (а не sscanf_s) для совместимой сигнатуры
+    // на всех платформах; _CRT_SECURE_NO_WARNINGS уже задан в CompilerDefs.h.
+    // Для нового кода рекомендуется использовать std::from_chars.
+    #define m_sscanf std::sscanf
     #define m_printf printf_s
 #else
     // Стандартные POSIX-версии функций для Linux / macOS
-    #define m_sscanf sscanf
+    #define m_sscanf std::sscanf
     #define m_printf printf
 #endif
 
@@ -121,10 +122,27 @@
 // 11. УНИВЕРСАЛЬНЫЕ ВСПОМОГАТЕЛЬНЫЕ МАКРОСЫ
 // ==========================================
 
+namespace other::detail
+{
+    /**
+     * @brief Безопасно вычисляет количество элементов статического C-массива на этапе компиляции.
+     * @tparam T Тип элементов массива.
+     * @tparam N Количество элементов в массиве.
+     * @return Количество элементов массива `N`.
+     * @note Отклоняет указатели на этапе компиляции, предотвращая ошибки деградации массива в указатель.
+     */
+    template <typename T, std::size_t N>
+    constexpr std::size_t ArraySize(const T (&)[N]) noexcept
+    {
+        return N;
+    }
+}
+
 /**
  * @brief Безопасное вычисление количества элементов статического C-массива на этапе компиляции.
+ * @note Перенаправляет вызов в шаблон `other::detail::ArraySize`, отклоняющий указатели.
  */
-#define ARRAY_SIZE(A) (sizeof(A) / sizeof((A)[0]))
+#define ARRAY_SIZE(A) (::other::detail::ArraySize(A))
 
 /**
  * @brief Подавляет предупреждения компилятора (C4100 / -Wunused-parameter) для неиспользуемых параметров.

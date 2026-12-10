@@ -1,127 +1,166 @@
-#ifndef _OTHER_BASIC_NUMBER_HPP_
-#define _OTHER_BASIC_NUMBER_HPP_
+#ifndef LIBOTHER_BASIC_NUMBER_HPP
+#define LIBOTHER_BASIC_NUMBER_HPP
 
 
 #include <array>            // std::array
+#include <bit>              // std::bit_cast
+#include <cctype>           // std::isxdigit
+#include <charconv>         // std::from_chars
+#include <climits>          // CHAR_BIT
+#include <concepts>         // std::same_as
+#include <cstdint>          // uint8_t, uint16_t, uint32_t, uint64_t, int8_t..int64_t
+#include <cstring>          // std::memcpy
+#include <fstream>          // std::ifstream, std::ofstream
+#include <functional>       // std::hash
 #include <iomanip>          // std::setprecision, std::setfill, std::setw
-#include <sstream>          // std::ostream, std::istream
-#include <numeric>          // std::numeric_limits
-#include <stdint.h>
-#include <type_traits>
-#include <cstring>
+#include <ios>              // std::ios, std::ios_base::failure
+#include <istream>          // std::istream
+#include <limits>           // std::numeric_limits
+#include <locale>           // std::locale::classic
+#include <ostream>          // std::ostream
+#include <span>             // std::span
+#include <sstream>          // std::ostringstream
+#include <stdexcept>        // std::invalid_argument, std::out_of_range, std::overflow_error, std::runtime_error
+#include <string>           // std::string, std::to_string
+#include <type_traits>      // std::is_arithmetic_v, std::is_integral_v, std::is_floating_point_v
 
 
 namespace other::hpp
 {
     /**
-     * @brief Универсальный шаблон-обёртка для арифметических типов данных.
+     * @brief Универсальный шаблон-обёртка для арифметических типов данных (кроме `bool`).
      *
-     * @tparam _Ty Базовый арифметический тип (целые числа или числа с плавающей точкой: int, float, char и т.д.).
+     * @tparam T Базовый арифметический тип (целые числа или числа с плавающей точкой: `int`, `float`, `uint64_t` и т.д., исключая `bool`).
      *
      * @details
      * Класс `basic_number` расширяет стандартные числовые типы C++, объединяя их
-     * с возможностями низкоуровневой работы с памятью, бинарной сериализации и
-     * удобного текстового форматирования.
+     * с возможностями безопасной низкоуровневой работы с байтами (`std::bit_cast` / `std::memcpy`),
+     * бинарной сериализации и локально-независимого текстового форматирования.
      *
      * Основные возможности:
-     * - **Математика и логика**: Полный набор арифметических, логических операторов,
-     *   операций сравнения и побитовых сдвигов (с защитой типов на этапе компиляции).
-     * - **Низкоуровневый доступ к памяти**: Внутреннее объединение (`union`) предоставляет
-     *   прямой доступ к байтам (`std::array`) для анализа порядка байтов (Endianness).
-     * - **Сериализация**: Встроенные методы для быстрой записи и чтения бинарных данных из файлов.
-     * - **Работа с HEX и строками**: Конвертация в десятичный вид, шестнадцатеричный формат
-     *   (`to_hex`, байтовый вывод через пробел) и гибкий парсинг из HEX-строк (`setHexValue`).
-     * - **Потоковый ввод-вывод**: Полноценная интеграция со стандартными потоками `std::ostream` и `std::istream`.
+     * - **Математика и логика**: Арифметические операторы с защитой от деления на ноль и переполнения
+     *   `INT_MIN / -1` (`INT_MIN % -1`), операторы сравнения, побитовые операции с проверкой сдвига
+     *   и явное приведение к `bool` без нарушения short-circuit вычисления.
+     * - **Безопасный доступ к байтам**: Метод `bytes()` и фабрика `from_bytes()` используют `std::bit_cast`
+     *   без неопределённого поведения через type-punning объединений (`union`).
+     * - **Сериализация**: Запись и чтение бинарного представления с проверкой состояния потока и числа байтов.
+     * - **Работа с HEX и строками**: Форматирование в классической C-локали (`to_hex`, `to_hexWithSymbols`, `hashStr`)
+     *   и строгий разбор HEX-строк (`setHexValue`) с проверкой разрядности и поддержкой `float`/`double`.
+     * - **Потоковый ввод-вывод**: Корректная работа со стандартными потоками `std::ostream` и `std::istream`,
+     *   включая числовой вывод/ввод для 8-битных типов `int8_t`/`uint8_t`.
      */
 
-#undef min
-#undef max
+#ifdef min
+#  undef min
+#endif
+#ifdef max
+#  undef max
+#endif
 
-    template <typename _Ty>
+    template <typename T>
     class basic_number
     {
-        static_assert(std::is_arithmetic_v<_Ty>, "basic_number supports only arithmetic types");
+        static_assert(std::is_arithmetic_v<T> && !std::same_as<std::remove_cv_t<T>, bool>,
+            "basic_number supports only non-bool arithmetic types");
+
     public:
-        using value_type = _Ty;                      // Тип самого значения
-        using basic_type = basic_number<_Ty>;        // Тип текущего класса
+        using value_type = T;                  ///< Базовый арифметический тип значения.
+        using basic_type = basic_number<T>;    ///< Тип текущего экземпляра шаблона.
 
     protected:
-        /**
-         * @brief Внутреннее хранилище данных.
-         * Использует union для эффективного маппинга значения на массив байтов.
-         */
-        union
-        {
-            value_type value;
-            std::array<uint8_t, sizeof(value_type)> bytes;
-        } storage;
+        value_type _value{};                   ///< Хранимое числовое значение.
+
     public:
         /**
          * @brief Конструктор по умолчанию и конструктор инициализации значением.
-         * @param value Начальное значение (по умолчанию 0).
+         * @param [in] value Начальное значение (по умолчанию `0`).
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
          */
         basic_number(value_type value = 0) noexcept
+            : _value(value)
         {
-            storage.value = value;
         }
+
         /**
-         * @brief Конструктор инициализации из сырого указателя на байты.
-         * @param bytes Указатель на буфер данных.
-         * @exception std::invalid_argument Если передан nullptr.
+         * @brief Явный конструктор инициализации из сырого буфера байтов с проверкой размера.
+         * @param [in] bytes Указатель на исходный буфер данных.
+         * @param [in] size  Размер буфера в байтах (должен быть не меньше `sizeof(value_type)`).
+         * @throws std::invalid_argument Если `bytes == nullptr` или `size < sizeof(value_type)`.
          */
-        basic_number(const void* bytes)
+        explicit basic_number(const void* bytes, std::size_t size)
         {
             if (!bytes)
                 throw std::invalid_argument("Source buffer is null");
+            if (size < sizeof(value_type))
+                throw std::invalid_argument("Source buffer is too small");
 
-            // Безопасное копирование байтов.
-            std::memcpy(storage.bytes.data(), bytes, sizeof(value_type));
+            std::memcpy(&_value, bytes, sizeof(value_type));
         }
+
         /**
-         * @brief Конструктор инициализации из массива байтов std::array.
-         * @param bytes Массив байтов соответствующего размера.
+         * @brief Конструктор инициализации из массива байтов `std::array`.
+         * @param [in] bytes Массив байтов размером ровно `sizeof(value_type)`.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
          */
-        basic_number(const std::array<uint8_t, sizeof(value_type)> &bytes) noexcept
+        basic_number(const std::array<uint8_t, sizeof(value_type)>& bytes) noexcept
+            : _value(std::bit_cast<value_type>(bytes))
         {
-            std::memcpy(storage.bytes.data(), bytes.data(), sizeof(value_type));
         }
+
+        /**
+         * @brief Фабричный метод безопасного создания числа из фиксированного диапазона байтов `std::span`.
+         * @param [in] bytes Диапазон ровно из `sizeof(value_type)` байтов.
+         * @return Новый объект `basic_number`, восстановленный из переданных байтов.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
+        static basic_type from_bytes(std::span<const uint8_t, sizeof(value_type)> bytes) noexcept
+        {
+            basic_type result;
+            std::memcpy(&result._value, bytes.data(), sizeof(value_type));
+            return result;
+        }
+
         /**
          * @brief Копирующий конструктор.
-         * @param other Ссылка на копируемый объект.
+         * @param [in] other Ссылка на копируемый объект.
          */
         basic_number(const basic_type& other) noexcept = default;
+
         /**
          * @brief Перемещающий конструктор.
-         * @param other R-value ссылка на перемещаемый объект.
+         * @param [in] other R-value ссылка на перемещаемый объект.
          */
         basic_number(basic_type&& other) noexcept = default;
+
         /**
-         * @brief Деструктор.
-         * Исполняется по умолчанию, так как класс не владеет динамическими ресурсами.
+         * @brief Деструктор по умолчанию.
          */
         ~basic_number() = default;
+
         /**
          * @brief Возвращает текущее числовое значение.
-         * @return Значение типа value_type.
+         * @return Значение типа `value_type`.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
          */
-        value_type value() const
+        value_type value() const noexcept
         {
-            return storage.value;
+            return _value;
         }
+
         /**
-         * @brief Экспортирует внутреннее бинарное представление числа.
-         * Возвращает копию массива байтов. Благодаря Return Value Optimization (RVO), лишнего копирования при возврате из функции не происходит.
-         * @return std::array<uint8_t, sizeof(_Ty)> Массив байтов в формате Little-endian (на большинстве систем).
+         * @brief Экспортирует внутреннее бинарное представление числа в виде массива байтов.
+         * @return `std::array<uint8_t, sizeof(value_type)>` с побайтовым представлением значения.
+         * @note Использует `std::bit_cast` и гарантированно не выбрасывает исключений (`noexcept`).
          */
-        std::array<uint8_t, sizeof(_Ty)> bytes() const noexcept
+        std::array<uint8_t, sizeof(value_type)> bytes() const noexcept
         {
-            // std::array поддерживает копирование "из коробки", 
-            // поэтому достаточно просто вернуть поле.
-            return storage.bytes;
+            return std::bit_cast<std::array<uint8_t, sizeof(value_type)>>(_value);
         }
+
         /**
-         * @brief Преобразует значение в строковый формат.
-         * Для дробных чисел используется фиксированная точность (6 знаков).
+         * @brief Преобразует значение в десятичную строку в классической C-локали.
+         *
+         * Для чисел с плавающей точкой используется фиксированный формат с точностью 6 знаков после точки.
          * @return Строковое представление числа.
          */
         std::string to_string() const
@@ -129,136 +168,197 @@ namespace other::hpp
             if constexpr (std::is_floating_point_v<value_type>)
             {
                 std::ostringstream oss;
-                oss << std::fixed << std::setprecision(6) << storage.value;
+                oss.imbue(std::locale::classic());
+                oss << std::fixed << std::setprecision(6) << _value;
                 return oss.str();
             }
             else
             {
-                return std::to_string(storage.value);
+                return std::to_string(_value);
             }
         }
+
         /**
-         * @brief Преобразует число в шестнадцатеричную строку (цельное значение).
-         * @return Строка в формате HEX (например, "000000FF").
+         * @brief Преобразует битовое представление числа в шестнадцатеричную строку верхнего регистра.
+         *
+         * Выполняет `std::bit_cast` к беззнаковому целому соответствующей разрядности и форматирует
+         * в классической C-локали с дополнением ведущими нулями до `sizeof(value_type) * 2` символов.
+         * @return Строка в формате HEX (например, `"000000FF"` или `"40490FDB"`).
          */
         std::string to_hex() const
         {
-            std::stringstream ss;
-            ss << std::hex << std::uppercase << std::setfill('0') << std::setw(sizeof(_Ty) * 2) << storage.value;
-            return ss.str();
+            std::ostringstream oss;
+            oss.imbue(std::locale::classic());
+            oss << std::hex << std::uppercase << std::setfill('0')
+                << std::setw(static_cast<int>(sizeof(value_type) * 2));
+
+            if constexpr (sizeof(value_type) == 1)
+            {
+                oss << static_cast<unsigned int>(std::bit_cast<uint8_t>(_value));
+            }
+            else if constexpr (sizeof(value_type) == 2)
+            {
+                oss << std::bit_cast<uint16_t>(_value);
+            }
+            else if constexpr (sizeof(value_type) == 4)
+            {
+                oss << std::bit_cast<uint32_t>(_value);
+            }
+            else if constexpr (sizeof(value_type) == 8)
+            {
+                oss << std::bit_cast<uint64_t>(_value);
+            }
+            else
+            {
+                const auto raw = bytes();
+                for (uint8_t b : raw)
+                {
+                    oss << std::setw(2) << std::setfill('0') << static_cast<unsigned int>(b);
+                }
+            }
+
+            return oss.str();
         }
+
         /**
-         * @brief Преобразует число в HEX-строку с разделением по байтам.
-         * Полезно для анализа порядка байтов (Endianness).
-         * @return Строка байтов через пробел (например, "FF 00 00 00 ").
+         * @brief Преобразует число в HEX-строку с разделением по байтам в порядке хранения в памяти.
+         * @return Строка байтов через пробел в классической C-локали (например, `"ff 00 00 00 "`).
          */
         std::string to_hexWithSymbols() const
         {
-            std::stringstream ss;
-            for (int i = 0; i < sizeof(_Ty); ++i)
+            std::ostringstream oss;
+            oss.imbue(std::locale::classic());
+            const auto raw = bytes();
+            for (std::size_t i = 0; i < raw.size(); ++i)
             {
-                ss << std::setw(2) << std::setfill('0') << std::hex << static_cast<int>(storage.bytes[i]) << " ";
+                oss << std::setw(2) << std::setfill('0') << std::hex
+                    << static_cast<unsigned int>(raw[i]) << " ";
             }
-            return ss.str();
+            return oss.str();
         }
+
         /**
          * @brief Инициализирует значение числа из шестнадцатеричной строки.
-         * Поддерживает префиксы 0x/0X и пробелы.
          *
-         * @param hex Строка в формате HEX.
-         * @exception std::invalid_argument Если строка пуста или содержит некорректные символы.
+         * Поддерживает внешние пробельные символы ASCII и необязательный префикс `0x`/`0X`.
+         * Для разбора использует `std::from_chars` с проверкой разрядности целевого типа и
+         * `std::bit_cast` для точного восстановления битового представления (включая `float`/`double`).
+         * @param [in] hex Строка в формате HEX.
+         * @throws std::invalid_argument Если строка пуста или содержит недопустимые символы.
+         * @throws std::out_of_range     Если шестнадцатеричное значение не помещается в разрядность `value_type`.
          */
         void setHexValue(const std::string& hex)
         {
             if (hex.empty())
                 throw std::invalid_argument("Hex string is empty.");
 
-            std::string cleanHex = hex;
-
-            // Убираем пробелы с начала и конца строки.
-            cleanHex.erase(0, cleanHex.find_first_not_of(" \t\n\r"));
-            cleanHex.erase(cleanHex.find_last_not_of(" \t\n\r") + 1);
-
-            if (cleanHex.empty())
+            const std::size_t first = hex.find_first_not_of(" \t\n\r\f\v");
+            if (first == std::string::npos)
                 throw std::invalid_argument("Hex string is empty after trimming.");
 
-            // Проверка на наличие "0x" или "0X" в начале строки.
-            if (cleanHex.length() >= 2 && (cleanHex.substr(0, 2) == "0x" || cleanHex.substr(0, 2) == "0X"))
-            {
-                // Удаляем префиксы "0x" или "0X".
-                cleanHex = cleanHex.substr(2);
-            }
+            const std::size_t last = hex.find_last_not_of(" \t\n\r\f\v");
+            std::string_view cleanHex(hex.data() + first, last - first + 1);
 
-            // Проверка на пустую строку после удаления префикса и пробелов.
+            if (cleanHex.size() >= 2 && (cleanHex.starts_with("0x") || cleanHex.starts_with("0X")))
+                cleanHex.remove_prefix(2);
+
             if (cleanHex.empty())
                 throw std::invalid_argument("Hex string contains only prefix.");
 
+            uint64_t parsedValue = 0;
+            const char* const begin = cleanHex.data();
+            const char* const end   = begin + cleanHex.size();
+            const auto [ptr, ec]    = std::from_chars(begin, end, parsedValue, 16);
 
-            // Проверка, что строка состоит только из допустимых шестнадцатеричных символов.
-            for (char c : cleanHex)
+            if (ec == std::errc::result_out_of_range)
+                throw std::out_of_range("Hex value exceeds 64-bit range.");
+            if (ec != std::errc{} || ptr != end)
+                throw std::invalid_argument("Invalid hex character detected.");
+
+            if constexpr (sizeof(value_type) < sizeof(uint64_t))
             {
-                if (!std::isxdigit(static_cast<uint8_t>(c)))
-                {
-                    throw std::invalid_argument("Invalid hex character detected.");
-                }
+                const uint64_t maxMask = (uint64_t{1} << (sizeof(value_type) * CHAR_BIT)) - 1ULL;
+                if (parsedValue > maxMask)
+                    throw std::out_of_range("Hex value exceeds target type bit width.");
             }
 
-            // Парсим шестнадцатеричное значение с использованием std::stringstream.
-            std::stringstream ss;
-            ss << std::hex << cleanHex;
-
-            // Используем более общий тип данных для хранения большого значения.
-            std::uint64_t parsedValue = 0;
-            if (!(ss >> parsedValue))
-                throw std::runtime_error("Failed to parse hex string.");
-
-            // Преобразуем полученное значение в нужный тип.
-            storage.value = static_cast<value_type>(parsedValue);
+            if constexpr (sizeof(value_type) == 1)
+            {
+                _value = std::bit_cast<value_type>(static_cast<uint8_t>(parsedValue));
+            }
+            else if constexpr (sizeof(value_type) == 2)
+            {
+                _value = std::bit_cast<value_type>(static_cast<uint16_t>(parsedValue));
+            }
+            else if constexpr (sizeof(value_type) == 4)
+            {
+                _value = std::bit_cast<value_type>(static_cast<uint32_t>(parsedValue));
+            }
+            else if constexpr (sizeof(value_type) == 8)
+            {
+                _value = std::bit_cast<value_type>(parsedValue);
+            }
+            else
+            {
+                _value = static_cast<value_type>(parsedValue);
+            }
         }
+
         /**
          * @brief Вычисляет хеш-код текущего значения.
-         * @return Хеш в формате std::size_t.
+         * @return Хеш в формате `std::size_t`.
          */
-        std::size_t hash() const
+        std::size_t hash() const noexcept
         {
-            return std::hash<value_type>{}(storage.value);
+            return std::hash<value_type>{}(_value);
         }
+
         /**
-         * @brief Возвращает хеш-код в виде шестнадцатеричной строки.
-         * @return Строка с HEX-представлением хеша.
+         * @brief Возвращает хеш-код `hash()` в виде шестнадцатеричной строки верхнего регистра.
+         * @return Строка с HEX-представлением хеша в классической C-локали.
          */
         std::string hashStr() const
         {
             std::ostringstream oss;
-            oss << std::hex << std::uppercase << storage.value;
+            oss.imbue(std::locale::classic());
+            oss << std::hex << std::uppercase << hash();
             return oss.str();
         }
+
         /**
          * @brief Сравнивает текущий объект с другим на равенство значений.
-         * @param other Объект для сравнения.
-         * @return true если значения идентичны, иначе false.
+         * @param [in] other Объект для сравнения.
+         * @return `true`, если значения идентичны, иначе `false`.
          */
-        bool equals(const basic_type& other) const
+        bool equals(const basic_type& other) const noexcept
         {
-            return (storage.value == other.storage.value);
+            return (_value == other._value);
         }
+
         /**
          * @brief Записывает бинарное представление числа в файл.
-         * @param filename Путь к файлу.
-         * @exception std::ios_base::failure При ошибках открытия или записи.
+         * @param [in] filename Путь к файлу.
+         * @throws std::ios_base::failure При ошибке открытия файла или записи байтов.
          */
-        void serialize(const std::string& filename)
+        void serialize(const std::string& filename) const
         {
             std::ofstream file(filename, std::ios::binary);
             if (!file)
                 throw std::ios_base::failure("Failed to open file for writing");
 
-            file.write(reinterpret_cast<const char*>(storage.bytes.data()), sizeof(_Ty));
+            const auto raw = bytes();
+            file.write(reinterpret_cast<const char*>(raw.data()), static_cast<std::streamsize>(raw.size()));
+            if (!file)
+                throw std::ios_base::failure("Failed to write value to file");
         }
+
         /**
          * @brief Считывает бинарное представление числа из файла.
-         * @param filename Путь к файлу.
-         * @exception std::ios_base::failure При ошибках открытия или чтения.
+         *
+         * Читает данные во временный буфер и обновляет `_value` только при успешном чтении
+         * всех `sizeof(value_type)` байтов (строгая гарантия безопасности исключений).
+         * @param [in] filename Путь к файлу.
+         * @throws std::ios_base::failure При ошибке открытия файла или неполном чтении.
          */
         void deserialize(const std::string& filename)
         {
@@ -266,35 +366,64 @@ namespace other::hpp
             if (!file)
                 throw std::ios_base::failure("Failed to open file for reading");
 
-            file.read(reinterpret_cast<char*>(storage.bytes.data()), sizeof(_Ty));
+            std::array<uint8_t, sizeof(value_type)> raw{};
+            file.read(reinterpret_cast<char*>(raw.data()), static_cast<std::streamsize>(raw.size()));
+            if (!file || file.gcount() != static_cast<std::streamsize>(raw.size()))
+                throw std::ios_base::failure("Failed to read complete value from file");
+
+            _value = std::bit_cast<value_type>(raw);
         }
 
         //////////////////////////////////////////////////////////////////////
         ///                   Арифметические операторы                     ///
         //////////////////////////////////////////////////////////////////////
-        // Оператор сложения
-        basic_type operator+(const basic_type& other) const { return basic_type(storage.value + other.storage.value); }
-        // Оператор вычитания
-        basic_type operator-(const basic_type& other) const { return basic_type(storage.value - other.storage.value); }
-        // Оператор умножения
-        basic_type operator*(const basic_type& other) const { return basic_type(storage.value * other.storage.value); }
-        // Оператор деления с проверкой на ноль
+
+        basic_type operator+(const basic_type& other) const noexcept { return basic_type(static_cast<value_type>(_value + other._value)); }
+        basic_type operator-(const basic_type& other) const noexcept { return basic_type(static_cast<value_type>(_value - other._value)); }
+        basic_type operator*(const basic_type& other) const noexcept { return basic_type(static_cast<value_type>(_value * other._value)); }
+
+        /**
+         * @brief Выполняет деление с проверкой деления на ноль и знакового переполнения `MIN / -1`.
+         * @param [in] other Делитель.
+         * @return Частное от деления.
+         * @throws std::runtime_error  При делении на ноль.
+         * @throws std::overflow_error При делении минимального знакового целого на `-1`.
+         */
         basic_type operator/(const basic_type& other) const
         {
-            if (other.storage.value == 0)
+            if (other._value == 0)
                 throw std::runtime_error("Division by zero");
 
-            return basic_type(storage.value / other.storage.value);
+            if constexpr (std::is_signed_v<value_type> && std::is_integral_v<value_type>)
+            {
+                if (_value == std::numeric_limits<value_type>::min() && other._value == static_cast<value_type>(-1))
+                    throw std::overflow_error("Signed integer division overflow");
+            }
+
+            return basic_type(static_cast<value_type>(_value / other._value));
         }
-        // Оператор взятия остатка (только для целочисленных типов)
+
+        /**
+         * @brief Вычисляет остаток от деления (только для целочисленных типов) с проверкой на ноль и `MIN % -1`.
+         * @param [in] other Делитель.
+         * @return Остаток от деления.
+         * @throws std::runtime_error  При делении на ноль или вызове для типа с плавающей точкой.
+         * @throws std::overflow_error При вычислении остатка минимального знакового целого на `-1`.
+         */
         basic_type operator%(const basic_type& other) const
         {
             if constexpr (std::is_integral_v<value_type>)
             {
-                if (other.storage.value == 0)
+                if (other._value == 0)
                     throw std::runtime_error("Modulo by zero");
 
-                return basic_type(storage.value % other.storage.value);
+                if constexpr (std::is_signed_v<value_type>)
+                {
+                    if (_value == std::numeric_limits<value_type>::min() && other._value == static_cast<value_type>(-1))
+                        throw std::overflow_error("Signed integer modulo overflow");
+                }
+
+                return basic_type(static_cast<value_type>(_value % other._value));
             }
             else
             {
@@ -305,30 +434,54 @@ namespace other::hpp
         //////////////////////////////////////////////////////////////////////
         ///           Арифметические операторы с присваиванием             ///
         //////////////////////////////////////////////////////////////////////
-        // Сложение с присваиванием
-        basic_type& operator+=(const basic_type& other) { storage.value += other.storage.value; return *this; }
-        // Вычитание с присваиванием
-        basic_type& operator-=(const basic_type& other) { storage.value -= other.storage.value; return *this; }
-        // Умножение с присваиванием
-        basic_type& operator*=(const basic_type& other) { storage.value *= other.storage.value; return *this; }
-        // Деление с присваиванием
+
+        basic_type& operator+=(const basic_type& other) noexcept { _value = static_cast<value_type>(_value + other._value); return *this; }
+        basic_type& operator-=(const basic_type& other) noexcept { _value = static_cast<value_type>(_value - other._value); return *this; }
+        basic_type& operator*=(const basic_type& other) noexcept { _value = static_cast<value_type>(_value * other._value); return *this; }
+
+        /**
+         * @brief Выполняет деление с присваиванием с защитой от деления на ноль и `MIN / -1`.
+         * @param [in] other Делитель.
+         * @return Ссылка на текущий объект.
+         * @throws std::runtime_error  При делении на ноль.
+         * @throws std::overflow_error При делении минимального знакового целого на `-1`.
+         */
         basic_type& operator/=(const basic_type& other)
         {
-            if (other.storage.value == 0)
+            if (other._value == 0)
                 throw std::runtime_error("Division by zero");
 
-            storage.value /= other.storage.value;
+            if constexpr (std::is_signed_v<value_type> && std::is_integral_v<value_type>)
+            {
+                if (_value == std::numeric_limits<value_type>::min() && other._value == static_cast<value_type>(-1))
+                    throw std::overflow_error("Signed integer division overflow");
+            }
+
+            _value = static_cast<value_type>(_value / other._value);
             return *this;
         }
-        // Остаток с присваиванием
+
+        /**
+         * @brief Вычисляет остаток от деления с присваиванием с защитой от нуля и `MIN % -1`.
+         * @param [in] other Делитель.
+         * @return Ссылка на текущий объект.
+         * @throws std::runtime_error  При делении на ноль или вызове для типа с плавающей точкой.
+         * @throws std::overflow_error При вычислении остатка минимального знакового целого на `-1`.
+         */
         basic_type& operator%=(const basic_type& other)
         {
             if constexpr (std::is_integral_v<value_type>)
             {
-                if (other.storage.value == 0)
+                if (other._value == 0)
                     throw std::runtime_error("Modulo by zero");
 
-                storage.value %= other.storage.value;
+                if constexpr (std::is_signed_v<value_type>)
+                {
+                    if (_value == std::numeric_limits<value_type>::min() && other._value == static_cast<value_type>(-1))
+                        throw std::overflow_error("Signed integer modulo overflow");
+                }
+
+                _value = static_cast<value_type>(_value % other._value);
             }
             else
             {
@@ -336,22 +489,22 @@ namespace other::hpp
             }
             return *this;
         }
-        // Оператор копирующего присваивания
-        basic_type& operator=(const basic_type& other)
+
+        basic_type& operator=(const basic_type& other) noexcept
         {
             if (this != &other)
             {
-                storage.value = other.storage.value;
+                _value = other._value;
             }
             return *this;
         }
-        // Оператор перемещающего присваивания
+
         basic_type& operator=(basic_type&& other) noexcept
         {
             if (this != &other)
             {
-                storage.value = other.storage.value;
-                other.storage.value = 0;
+                _value = other._value;
+                other._value = 0;
             }
             return *this;
         }
@@ -359,82 +512,87 @@ namespace other::hpp
         //////////////////////////////////////////////////////////////////////
         ///                     Операторы сравнения                        ///
         //////////////////////////////////////////////////////////////////////
-        bool operator==(const basic_type& other) const { return storage.value == other.storage.value; }
-        bool operator!=(const basic_type& other) const { return storage.value != other.storage.value; }
-        bool operator<(const basic_type& other)  const { return storage.value < other.storage.value; }
-        bool operator>(const basic_type& other)  const { return storage.value > other.storage.value; }
-        bool operator<=(const basic_type& other) const { return storage.value <= other.storage.value; }
-        bool operator>=(const basic_type& other) const { return storage.value >= other.storage.value; }
+
+        bool operator==(const basic_type& other) const noexcept { return _value == other._value; }
+        bool operator!=(const basic_type& other) const noexcept { return _value != other._value; }
+        bool operator<(const basic_type& other)  const noexcept { return _value < other._value; }
+        bool operator>(const basic_type& other)  const noexcept { return _value > other._value; }
+        bool operator<=(const basic_type& other) const noexcept { return _value <= other._value; }
+        bool operator>=(const basic_type& other) const noexcept { return _value >= other._value; }
 
         //////////////////////////////////////////////////////////////////////
         ///    Побитовые операторы (только для целых чисел)                ///
         //////////////////////////////////////////////////////////////////////
-        // Побитовое И
+
         basic_type operator&(const basic_type& other) const
         {
             if constexpr (std::is_integral_v<value_type>)
-            {
-                return basic_type(storage.value & other.storage.value);
-            }
+                return basic_type(static_cast<value_type>(_value & other._value));
             else
-            {
                 throw std::runtime_error("Bitwise operations are only available for integers");
-            }
         }
-        // Побитовое ИЛИ
+
         basic_type operator|(const basic_type& other) const
         {
             if constexpr (std::is_integral_v<value_type>)
-            {
-                return basic_type(storage.value | other.storage.value);
-            }
+                return basic_type(static_cast<value_type>(_value | other._value));
             else
-            {
                 throw std::runtime_error("Bitwise operations are only available for integers");
-            }
         }
-        // Побитовый исключающий ИЛИ (XOR)
+
         basic_type operator^(const basic_type& other) const
         {
             if constexpr (std::is_integral_v<value_type>)
-            {
-                return basic_type(storage.value ^ other.storage.value);
-            }
+                return basic_type(static_cast<value_type>(_value ^ other._value));
             else
-            {
                 throw std::runtime_error("Bitwise operations are only available for integers");
-            }
         }
-        // Побитовая инверсия (NOT)
+
         basic_type operator~() const
         {
             if constexpr (std::is_integral_v<value_type>)
-            {
-                return basic_type(~storage.value);
-            }
+                return basic_type(static_cast<value_type>(~_value));
             else
-            {
                 throw std::runtime_error("Bitwise operations are only available for integers");
-            }
         }
-        // Побитовый сдвиг влево
+
+        /**
+         * @brief Выполняет побитовый сдвиг влево с валидацией величины сдвига.
+         * @param [in] shift Число бит сдвига (`0 <= shift < sizeof(value_type) * CHAR_BIT`).
+         * @return Результат сдвига.
+         * @throws std::out_of_range  Если `shift` отрицателен или не меньше разрядности типа в битах.
+         * @throws std::runtime_error Если `value_type` не является целочисленным типом.
+         */
         basic_type operator<<(int shift) const
         {
             if constexpr (std::is_integral_v<value_type>)
             {
-                return basic_type(storage.value << shift);
+                if (shift < 0 || static_cast<std::size_t>(shift) >= sizeof(value_type) * CHAR_BIT)
+                    throw std::out_of_range("Bit shift count is out of range");
+
+                return basic_type(static_cast<value_type>(_value << shift));
             }
             else
             {
                 throw std::runtime_error("Bitwise operations are only available for integers");
             }
         }
-        // Побитовый сдвиг вправо
+
+        /**
+         * @brief Выполняет побитовый сдвиг вправо с валидацией величины сдвига.
+         * @param [in] shift Число бит сдвига (`0 <= shift < sizeof(value_type) * CHAR_BIT`).
+         * @return Результат сдвига.
+         * @throws std::out_of_range  Если `shift` отрицателен или не меньше разрядности типа в битах.
+         * @throws std::runtime_error Если `value_type` не является целочисленным типом.
+         */
         basic_type operator>>(int shift) const
         {
             if constexpr (std::is_integral_v<value_type>)
             {
-                return basic_type(storage.value >> shift);
+                if (shift < 0 || static_cast<std::size_t>(shift) >= sizeof(value_type) * CHAR_BIT)
+                    throw std::out_of_range("Bit shift count is out of range");
+
+                return basic_type(static_cast<value_type>(_value >> shift));
             }
             else
             {
@@ -445,47 +603,49 @@ namespace other::hpp
         //////////////////////////////////////////////////////////////////////
         ///  Побитовые операторы с присваиванием (только для целых чисел)  ///
         //////////////////////////////////////////////////////////////////////
+
         basic_type& operator&=(const basic_type& other)
         {
             if constexpr (std::is_integral_v<value_type>)
-            {
-                storage.value &= other.storage.value;
-            }
+                _value = static_cast<value_type>(_value & other._value);
             else
-            {
                 throw std::runtime_error("Bitwise operations are only available for integers");
-            }
             return *this;
         }
+
         basic_type& operator|=(const basic_type& other)
         {
             if constexpr (std::is_integral_v<value_type>)
-            {
-                storage.value |= other.storage.value;
-            }
+                _value = static_cast<value_type>(_value | other._value);
             else
-            {
                 throw std::runtime_error("Bitwise operations are only available for integers");
-            }
             return *this;
         }
+
         basic_type& operator^=(const basic_type& other)
         {
             if constexpr (std::is_integral_v<value_type>)
-            {
-                storage.value ^= other.storage.value;
-            }
+                _value = static_cast<value_type>(_value ^ other._value);
             else
-            {
                 throw std::runtime_error("Bitwise operations are only available for integers");
-            }
             return *this;
         }
+
+        /**
+         * @brief Выполняет побитовый сдвиг влево с присваиванием и валидацией величины сдвига.
+         * @param [in] shift Число бит сдвига (`0 <= shift < sizeof(value_type) * CHAR_BIT`).
+         * @return Ссылка на текущий объект.
+         * @throws std::out_of_range  Если `shift` вне допустимого диапазона.
+         * @throws std::runtime_error Если `value_type` не является целочисленным типом.
+         */
         basic_type& operator<<=(int shift)
         {
             if constexpr (std::is_integral_v<value_type>)
             {
-                storage.value <<= shift;
+                if (shift < 0 || static_cast<std::size_t>(shift) >= sizeof(value_type) * CHAR_BIT)
+                    throw std::out_of_range("Bit shift count is out of range");
+
+                _value = static_cast<value_type>(_value << shift);
             }
             else
             {
@@ -493,11 +653,22 @@ namespace other::hpp
             }
             return *this;
         }
+
+        /**
+         * @brief Выполняет побитовый сдвиг вправо с присваиванием и валидацией величины сдвига.
+         * @param [in] shift Число бит сдвига (`0 <= shift < sizeof(value_type) * CHAR_BIT`).
+         * @return Ссылка на текущий объект.
+         * @throws std::out_of_range  Если `shift` вне допустимого диапазона.
+         * @throws std::runtime_error Если `value_type` не является целочисленным типом.
+         */
         basic_type& operator>>=(int shift)
         {
             if constexpr (std::is_integral_v<value_type>)
             {
-                storage.value >>= shift;
+                if (shift < 0 || static_cast<std::size_t>(shift) >= sizeof(value_type) * CHAR_BIT)
+                    throw std::out_of_range("Bit shift count is out of range");
+
+                _value = static_cast<value_type>(_value >> shift);
             }
             else
             {
@@ -509,241 +680,105 @@ namespace other::hpp
         //////////////////////////////////////////////////////////////////////
         ///                    Логические операторы                        ///
         //////////////////////////////////////////////////////////////////////
-        // Логическое И
-        bool operator&&(const basic_type& other) const { return storage.value && other.storage.value; }
-        // Логическое ИЛИ
-        bool operator||(const basic_type& other) const { return storage.value || other.storage.value; }
-        // Логическое НЕ
-        bool operator!() const { return !storage.value; }
+
+        /**
+         * @brief Явное приведение к `bool` (сохраняет встроенную short-circuit семантику `&&` и `||`).
+         * @return `true`, если хранимое значение не равно нулю; иначе `false`.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
+        explicit operator bool() const noexcept { return _value != static_cast<value_type>(0); }
+
+        /**
+         * @brief Логическое отрицание значения.
+         * @return `true`, если значение равно нулю; иначе `false`.
+         */
+        bool operator!() const noexcept { return _value == static_cast<value_type>(0); }
 
         //////////////////////////////////////////////////////////////////////
         ///                    Инкремент и декремент                       ///
         //////////////////////////////////////////////////////////////////////
-        // Префиксный инкремент
-        basic_type& operator++() { ++storage.value; return *this; }
-        // Постфиксный инкремент
-        basic_type operator++(int) { basic_type temp = *this; ++storage.value; return temp; }
-        // Префиксный декремент
-        basic_type& operator--() { --storage.value; return *this; }
-        // Постфиксный декремент
-        basic_type operator--(int) { basic_type temp = *this; --storage.value; return temp; }
 
-        // Оператор явного преобразования к базовому типу value_type.
-        explicit operator value_type() const { return storage.value; }
+        basic_type& operator++() noexcept { ++_value; return *this; }
+        basic_type operator++(int) noexcept { basic_type temp = *this; ++_value; return temp; }
+        basic_type& operator--() noexcept { --_value; return *this; }
+        basic_type operator--(int) noexcept { basic_type temp = *this; --_value; return temp; }
+
+        /**
+         * @brief Явное преобразование к базовому числовому типу `value_type`.
+         * @return Хранимое значение типа `value_type`.
+         */
+        explicit operator value_type() const noexcept { return _value; }
 
         //////////////////////////////////////////////////////////////////////
         ///           Операторы ввода и вывода в потоки                    ///
         //////////////////////////////////////////////////////////////////////
-        // Оператор вывода в поток.
+
+        /**
+         * @brief Выводит число в поток (8-битные `int8_t`/`uint8_t` выводятся как числа, а не ASCII-символы).
+         * @param [in,out] os  Выходной поток.
+         * @param [in]     num Выводимый объект `basic_number`.
+         * @return Ссылка на выходной поток `os`.
+         */
         friend std::ostream& operator<<(std::ostream& os, const basic_type& num)
         {
-            return os << num.value();
+            if constexpr (std::same_as<value_type, int8_t> || std::same_as<value_type, signed char>)
+                return os << static_cast<int>(num.value());
+            else if constexpr (std::same_as<value_type, uint8_t> || std::same_as<value_type, unsigned char>)
+                return os << static_cast<unsigned int>(num.value());
+            else
+                return os << num.value();
         }
-        // Оператор ввода из потока.
+
+        /**
+         * @brief Считывает число из потока (8-битные `int8_t`/`uint8_t` читаются как числа с проверкой диапазона).
+         * @param [in,out] is  Входной поток.
+         * @param [out]    num Целевой объект `basic_number` (не изменяется при ошибке ввода).
+         * @return Ссылка на входной поток `is`.
+         */
         friend std::istream& operator>>(std::istream& is, basic_type& num)
         {
-            value_type temp;
-            is >> temp;
-
-            if (!is.fail())
+            if constexpr (std::same_as<value_type, int8_t> || std::same_as<value_type, signed char>)
             {
-                num = temp;
+                int temp = 0;
+                if (is >> temp)
+                {
+                    if (temp < static_cast<int>(std::numeric_limits<value_type>::min()) ||
+                        temp > static_cast<int>(std::numeric_limits<value_type>::max()))
+                    {
+                        is.setstate(std::ios::failbit);
+                    }
+                    else
+                    {
+                        num = static_cast<value_type>(temp);
+                    }
+                }
+            }
+            else if constexpr (std::same_as<value_type, uint8_t> || std::same_as<value_type, unsigned char>)
+            {
+                int temp = 0;
+                if (is >> temp)
+                {
+                    if (temp < 0 || temp > static_cast<int>(std::numeric_limits<value_type>::max()))
+                    {
+                        is.setstate(std::ios::failbit);
+                    }
+                    else
+                    {
+                        num = static_cast<value_type>(temp);
+                    }
+                }
+            }
+            else
+            {
+                value_type temp{};
+                if (is >> temp)
+                {
+                    num = temp;
+                }
             }
             return is;
         }
     };
-} // !END namespace hpp
+} // !END namespace other::hpp
 
-
-
-//static void _test_basic_number_()
-//{
-//    using namespace other::hpp;
-//
-//    // Тестируем различные типы данных
-//    // 1. Тест int8_t
-//    basic_number<int8_t> numint8(65);
-//    std::cout << "\nTest with int8_t:" << std::endl;
-//    assert(numint8.to_string() == "65");
-//    std::cout << "Decimal: " << numint8.to_string() << std::endl;
-//    std::cout << "Hex: " << numint8.to_hex() << std::endl;
-//    std::cout << "Hex with symbols: " << numint8.to_hexWithSymbols() << std::endl;
-//    std::cout << "Hash: " << numint8.hash() << std::endl;
-//    std::cout << "Hash (HEX): 0x" << numint8.hashStr() << std::endl;
-//    numint8.setHexValue("0x41");
-//    std::cout << "Updated Decimal: " << numint8.to_string() << std::endl;
-//
-//    //// 2. Тест int16_t
-//    basic_number<int16_t> numint16(65);
-//    std::cout << "\nTest with int16_t:" << std::endl;
-//    assert(numint16.to_string() == "65");
-//    std::cout << "Decimal: " << numint16.to_string() << std::endl;
-//    std::cout << "Hex: " << numint16.to_hex() << std::endl;
-//    std::cout << "Hex with symbols: " << numint16.to_hexWithSymbols() << std::endl;
-//    std::cout << "Hash: " << numint16.hash() << std::endl;
-//    std::cout << "Hash (HEX): 0x" << numint16.hashStr() << std::endl;
-//    numint16.setHexValue("1E240");
-//    std::cout << "Updated Decimal: " << numint16.to_string() << std::endl;
-//
-//    // 3. Тест int32_t
-//    basic_number<int32_t> numint32(123456);
-//    std::cout << "\nTest with int32_t:" << std::endl;
-//    assert(numint32.to_string() == "123456");
-//    std::cout << "Decimal: " << numint32.to_string() << std::endl;
-//    std::cout << "Hex: " << numint32.to_hex() << std::endl;
-//    std::cout << "Hex with symbols: " << numint32.to_hexWithSymbols() << std::endl;
-//    std::cout << "Hash: " << numint32.hash() << std::endl;
-//    std::cout << "Hash (HEX): 0x" << numint32.hashStr() << std::endl;
-//    numint32.setHexValue("0x1E240");
-//    std::cout << "Updated Decimal: " << numint32.to_string() << std::endl;
-//
-//    // 4. Тест int16_t
-//    basic_number<int64_t> numint64(9917381162);
-//    std::cout << "\nTest with int64_t:" << std::endl;
-//    assert(numint64.to_string() == "9917381162");
-//    std::cout << "Decimal: " << numint64.to_string() << std::endl;
-//    std::cout << "Hex: " << numint64.to_hex() << std::endl;
-//    std::cout << "Hex with symbols: " << numint64.to_hexWithSymbols() << std::endl;
-//    std::cout << "Hash: " << numint64.hash() << std::endl;
-//    std::cout << "Hash (HEX): 0x" << numint64.hashStr() << std::endl;
-//    numint64.setHexValue("0x24F1F3A2A"); // Set from hex
-//    std::cout << "Updated Decimal: " << numint64.to_string() << std::endl;
-//
-//    // 5. Тест int8_t
-//    basic_number<uint8_t> numuint8(65);
-//    std::cout << "\nTest with uint8_t:" << std::endl;
-//    assert(numuint8.to_string() == "65");
-//    std::cout << "Decimal: " << numuint8.to_string() << std::endl;
-//    std::cout << "Hex: " << numuint8.to_hex() << std::endl;
-//    std::cout << "Hex with symbols: " << numuint8.to_hexWithSymbols() << std::endl;
-//    std::cout << "Hash: " << numuint8.hash() << std::endl;
-//    std::cout << "Hash (HEX): 0x" << numuint8.hashStr() << std::endl;
-//    numuint8.setHexValue("0x41");
-//    std::cout << "Updated Decimal: " << numuint8.to_string() << std::endl;
-//
-//    // 6. Тест uint16_t
-//    basic_number<uint16_t> numuint16(65);
-//    std::cout << "\nTest with uint16_t:" << std::endl;
-//    assert(numuint16.to_string() == "65");
-//    std::cout << "Decimal: " << numuint16.to_string() << std::endl;
-//    std::cout << "Hex: " << numuint16.to_hex() << std::endl;
-//    std::cout << "Hex with symbols: " << numuint16.to_hexWithSymbols() << std::endl;
-//    std::cout << "Hash: " << numuint16.hash() << std::endl;
-//    std::cout << "Hash (HEX): 0x" << numuint16.hashStr() << std::endl;
-//    numuint16.setHexValue("0x41");
-//    std::cout << "Updated Decimal: " << numuint16.to_string() << std::endl;
-//
-//    // 7. Тест uint32_t
-//    basic_number<uint32_t> numuint32(123456);
-//    std::cout << "\nTest with uint32_t:" << std::endl;
-//    assert(numuint32.to_string() == "123456");
-//    std::cout << "Decimal: " << numuint32.to_string() << std::endl;
-//    std::cout << "Hex: " << numuint32.to_hex() << std::endl;
-//    std::cout << "Hex with symbols: " << numuint32.to_hexWithSymbols() << std::endl;
-//    std::cout << "Hash: " << numuint32.hash() << std::endl;
-//    std::cout << "Hash (HEX): 0x" << numuint32.hashStr() << std::endl;
-//    numuint32.setHexValue("0x1E240");
-//    std::cout << "Updated Decimal: " << numuint32.to_string() << std::endl;
-//
-//    // 8 Тест uint64_t
-//    basic_number<uint64_t> numUint64(9876543210);
-//    std::cout << "\nTest with uint64_t:" << std::endl;
-//    assert(numUint64.to_string() == "9876543210");
-//    std::cout << "Decimal: " << numUint64.to_string() << std::endl;
-//    std::cout << "Hex: " << numUint64.to_hex() << std::endl;
-//    std::cout << "Hex with symbols: " << numUint64.to_hexWithSymbols() << std::endl;
-//    std::cout << "Hash: " << numUint64.hash() << std::endl;
-//    std::cout << "Hash (HEX): 0x" << numUint64.hashStr() << std::endl;
-//    numUint64.setHexValue("0x24F1F3A2A");
-//    std::cout << "Updated Decimal: " << numUint64.to_string() << std::endl;
-//
-//    // 9. Тест float
-//    basic_number<float> numFloat(3.14159f);
-//    std::cout << "\nTest with float:" << std::endl;
-//    assert(numFloat.to_string() == "3.141590");
-//    std::cout << "Decimal: " << numFloat.to_string() << std::endl;
-//    std::cout << "Hex: " << numFloat.to_hex() << std::endl;
-//    std::cout << "Hex with symbols: " << numFloat.to_hexWithSymbols() << std::endl;
-//    std::cout << "Hash: " << numFloat.hash() << std::endl;
-//    std::cout << "Hash (HEX): 0x" << numFloat.hashStr() << std::endl;
-//    numFloat.setHexValue("40490FDB");
-//    std::cout << "Updated Decimal: " << numFloat.to_string() << std::endl;
-//
-//    // 10. Тест double
-//    basic_number<double> numDouble(2.718281828459045);
-//    std::cout << "\nTest with double:" << std::endl;
-//    assert(numDouble.to_string() == "2.718282");
-//    std::cout << "Decimal: " << numDouble.to_string() << std::endl;
-//    std::cout << "Hex: " << numDouble.to_hex() << std::endl;
-//    std::cout << "Hex with symbols: " << numDouble.to_hexWithSymbols() << std::endl;
-//    std::cout << "Hash: " << numDouble.hash() << std::endl;
-//    std::cout << "Hash (HEX): 0x" << numDouble.hashStr() << std::endl;
-//    numDouble.setHexValue("4005BF0A8B1456D8");
-//    std::cout << "Updated Decimal: " << numDouble.to_string() << std::endl;
-//
-//    // 11. Тест char
-//    basic_number<char> numChar(65);
-//    std::cout << "\nTest with char:" << std::endl;
-//    assert(numChar.to_string() == "65");
-//    std::cout << "Decimal: " << numChar.to_string() << std::endl;
-//    std::cout << "Hex: " << numChar.to_hex() << std::endl;
-//    std::cout << "Hex with symbols: " << numChar.to_hexWithSymbols() << std::endl;
-//    std::cout << "Hash: " << numChar.hash() << std::endl;
-//    std::cout << "Hash (HEX): 0x" << numChar.hashStr() << std::endl;
-//    numChar.setHexValue("0x41");
-//    std::cout << "Updated Decimal: " << numChar.to_string() << std::endl;
-//
-//    // 12. Тест long long
-//    basic_number<long long> numLongLong(123456789012345);
-//    std::cout << "\nTest with long long:" << std::endl;
-//    assert(numLongLong.to_string() == "123456789012345");
-//    std::cout << "Decimal: " << numLongLong.to_string() << std::endl;
-//    std::cout << "Hex: " << numLongLong.to_hex() << std::endl;
-//    std::cout << "Hex with symbols: " << numLongLong.to_hexWithSymbols() << std::endl;
-//    std::cout << "Hash: " << numLongLong.hash() << std::endl;
-//    std::cout << "Hash (HEX): 0x" << numLongLong.hashStr() << std::endl;
-//    numLongLong.setHexValue("0x1B69B4F9D2F85");
-//    std::cout << "Updated Decimal: " << numLongLong.to_string() << std::endl;
-//
-//    // 13. Тест отрицательным числом (int)
-//    basic_number<int> numIntNegative(-123456);
-//    std::cout << "\nTest with negative int:" << std::endl;
-//    assert(numIntNegative.to_string() == "-123456");
-//    std::cout << "Decimal: " << numIntNegative.to_string() << std::endl;
-//    std::cout << "Hex: " << numIntNegative.to_hex() << std::endl;
-//    std::cout << "Hex with symbols: " << numIntNegative.to_hexWithSymbols() << std::endl;
-//    std::cout << "Hash: " << numIntNegative.hash() << std::endl;
-//    std::cout << "Hash (HEX): 0x" << numIntNegative.hashStr() << std::endl;
-//    std::cout << "Updated Decimal: " << numIntNegative.to_string() << std::endl;
-//
-//    basic_number<int> a(42);
-//    basic_number<int> b(10);
-//
-//    std::cout << "\na: " << a << ", b: " << b << std::endl;
-//    std::cout << "a + b = " << (a + b) << std::endl;
-//    std::cout << "a - b = " << (a - b) << std::endl;
-//    std::cout << "a * b = " << (a * b) << std::endl;
-//    std::cout << "a / b = " << (a / b) << std::endl;
-//    std::cout << "a % b = " << (a % b) << std::endl;
-//
-//    std::cout << "a == b: " << (a == b) << std::endl;
-//    std::cout << "a != b: " << (a != b) << std::endl;
-//    std::cout << "a < b: " << (a < b) << std::endl;
-//    std::cout << "a > b: " << (a > b) << std::endl;
-//
-//    std::cout << "a & b = " << (a & b) << std::endl;
-//    std::cout << "a | b = " << (a | b) << std::endl;
-//    std::cout << "a ^ b = " << (a ^ b) << std::endl;
-//    std::cout << "~a = " << (~a) << std::endl;
-//
-//    std::cout << "a << 2 = " << (a << 2) << std::endl;
-//    std::cout << "a >> 2 = " << (a >> 2) << std::endl;
-//
-//    std::cout << "Hex of a: " << a.to_hex() << std::endl;
-//
-//    std::cout << "\nAll tests passed!" << std::endl;
-//
-//}
-
-#endif // !_BASIC_NUMBER_HPP_
-
+#endif // LIBOTHER_BASIC_NUMBER_HPP

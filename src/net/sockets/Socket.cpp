@@ -1,18 +1,53 @@
 #include "Socket.h"
-#include "private\PrivateNet.hpp"
+#include "private/PrivateNet.hpp"
 
-
-// Глобальный статический объект инициализатора Winsock:
-static other::net::sockets::WSAInitializer _wsa_init_global;
+#include <charconv>
 
 
 namespace other::net::sockets
 {
     using namespace other::time;
 
+    namespace
+    {
+        // Безопасно разбирает строковый индекс сетевого интерфейса IPv6 в unsigned int (требуется полное совпадение строки).
+        bool ParseInterfaceIndex(const std::string& text, unsigned int& outIndex) noexcept
+        {
+            outIndex = 0;
+            // Пустая строка означает выбор интерфейса по умолчанию (индекс 0).
+            if (text.empty())
+                return true;
+
+            unsigned int value = 0;
+            const char* begin  = text.data();
+            const char* end    = begin + text.size();
+            const auto [ptr, ec] = std::from_chars(begin, end, value);
+            // Отклоняем ошибки формата, переполнение и любые лишние символы в конце строки.
+            if (ec != std::errc{} || ptr != end)
+                return false;
+
+            outIndex = value;
+            return true;
+        }
+    }
+
+    // Проверяет, что сокет создан; если дескриптор невалиден, записывает SOCK_EBADF в GET_NET_ERROR().
+    bool Socket::EnsureCreated() const noexcept
+    {
+        if (_handle == INVALID_SOCKET)
+        {
+            SET_NET_ERROR(SOCK_EBADF);
+            return false;
+        }
+        return true;
+    }
+
     // Проверяет, поддерживает ли операционная система создание IPv4-сокетов.
     bool Socket::SupportsIPv4() noexcept
     {
+        // Гарантируем инициализацию сетевой подсистемы Winsock2 до системного вызова.
+        EnsureWSAInitialized();
+
         // Пробуем создать тестовый TCP-сокет семейства AF_INET (IPv4).
         socket_t result = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (result == INVALID_SOCKET)
@@ -29,6 +64,9 @@ namespace other::net::sockets
     // Проверяет, поддерживает ли операционная система создание IPv6-сокетов.
     bool Socket::SupportsIPv6() noexcept
     {
+        // Гарантируем инициализацию сетевой подсистемы Winsock2 до системного вызова.
+        EnsureWSAInitialized();
+
         // Пробуем создать тестовый TCP-сокет семейства AF_INET6 (IPv6).
         socket_t result = ::socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
         if (result == INVALID_SOCKET)
@@ -51,50 +89,83 @@ namespace other::net::sockets
             return false;
         }
 
-        // Запрашиваем у ядра ОС тип сокета (SOCK_STREAM или SOCK_DGRAM) через опцию SO_TYPE.
-        socklen_t optlen = sizeof(_type);
-        if (::getsockopt(handle, SOL_SOCKET, SO_TYPE, reinterpret_cast<char*>(&_type), &optlen) == SOCKET_ERROR)
-            _type = SOCK_STREAM;
+        // Гарантируем инициализацию Winsock2 перед обращением к функциям сокетов.
+        EnsureWSAInitialized();
 
-        // Запрашиваем локальный адрес сокета, чтобы определить реальное семейство (AF_INET или AF_INET6).
-        sockaddr_storage addr = {};
-        socklen_t addrlen = sizeof(addr);
-        if (::getsockname(handle, reinterpret_cast<sockaddr*>(&addr), &addrlen) != SOCKET_ERROR)
-            _family = addr.ss_family;
-        else
-            _family = AF_INET;
+        // Запрашиваем у ядра ОС тип сокета (SOCK_STREAM или SOCK_DGRAM) через опцию SO_TYPE.
+        int sockType = 0;
+        socklen_t optlen = sizeof(sockType);
+        if (::getsockopt(handle, SOL_SOCKET, SO_TYPE, reinterpret_cast<char*>(&sockType), &optlen) == SOCKET_ERROR)
+        {
+            // Если дескриптор невалиден или не является сокетом, прекращаем инициализацию.
+            SET_NET_ERROR(GET_NET_ERROR());
+            return false;
+        }
+
+        int sockFamily   = 0;
+        int sockProtocol = 0;
 
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
-        // На Windows можно запросить точную структуру WSAPROTOCOL_INFO у Winsock.
+        // На Windows запрашиваем точную структуру WSAPROTOCOL_INFO для определения семейства и протокола.
         WSAPROTOCOL_INFO protoInfo = {};
         int protoLen = sizeof(protoInfo);
         if (::getsockopt(handle, SOL_SOCKET, SO_PROTOCOL_INFO, reinterpret_cast<char*>(&protoInfo), &protoLen) != SOCKET_ERROR)
         {
-            _protocol = protoInfo.iProtocol;
+            sockFamily   = protoInfo.iAddressFamily;
+            sockProtocol = protoInfo.iProtocol;
         }
         else
-#endif
         {
-            // На Linux (и как запасной вариант на Windows) определяем протокол по типу сокета.
-            if (_type == SOCK_STREAM)
-                _protocol = IPPROTO_TCP;
-            else if (_type == SOCK_DGRAM)
-                _protocol = IPPROTO_UDP;
+            // Запасной путь: пробуем определить семейство через getsockname() и протокол по типу сокета.
+            sockaddr_storage addr = {};
+            socklen_t addrlen = sizeof(addr);
+            if (::getsockname(handle, reinterpret_cast<sockaddr*>(&addr), &addrlen) != SOCKET_ERROR)
+                sockFamily = addr.ss_family;
             else
-                _protocol = 0;
+                sockFamily = AF_INET;
+
+            if (sockType == SOCK_STREAM)
+                sockProtocol = IPPROTO_TCP;
+            else if (sockType == SOCK_DGRAM)
+                sockProtocol = IPPROTO_UDP;
         }
 
-#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
         // В Windows нельзя прочитать режим FIONBIO обратно, считаем сокет блокирующим по умолчанию.
         _blocking = true;
 #else
+        // На Linux читаем семейство адресов напрямую через SO_DOMAIN (работает и для непривязанных сокетов).
+        socklen_t domainLen = sizeof(sockFamily);
+        if (::getsockopt(handle, SOL_SOCKET, SO_DOMAIN, reinterpret_cast<char*>(&sockFamily), &domainLen) == SOCKET_ERROR)
+        {
+            // Запасной путь через getsockname(), если SO_DOMAIN недоступен.
+            sockaddr_storage addr = {};
+            socklen_t addrlen = sizeof(addr);
+            if (::getsockname(handle, reinterpret_cast<sockaddr*>(&addr), &addrlen) != SOCKET_ERROR)
+                sockFamily = addr.ss_family;
+            else
+                sockFamily = AF_INET;
+        }
+
+        // На Linux запрашиваем транспортный протокол через SO_PROTOCOL с откатом к определению по типу сокета.
+        socklen_t protoLen = sizeof(sockProtocol);
+        if (::getsockopt(handle, SOL_SOCKET, SO_PROTOCOL, reinterpret_cast<char*>(&sockProtocol), &protoLen) == SOCKET_ERROR)
+        {
+            if (sockType == SOCK_STREAM)
+                sockProtocol = IPPROTO_TCP;
+            else if (sockType == SOCK_DGRAM)
+                sockProtocol = IPPROTO_UDP;
+        }
+
         // В Linux читаем фактическое состояние флага O_NONBLOCK из ядра ОС.
         int flags = ::fcntl(handle, F_GETFL, 0);
         _blocking = (flags == -1) ? true : ((flags & O_NONBLOCK) == 0);
 #endif
 
-        // Сохраняем системный дескриптор под управление RAII и инициализируем телеметрию.
+        // Сохраняем системный дескриптор, восстановленные метаданные и телеметрию.
         _handle     = handle;
+        _family     = sockFamily;
+        _type       = sockType;
+        _protocol   = sockProtocol;
         _start_t    = other::time::DateTime::Now();
         _close_t    = other::time::DateTime::Zero;
         _bytesSent  = 0;
@@ -136,6 +207,9 @@ namespace other::net::sockets
     Socket::Socket(int family, int type, int protocol) noexcept
         : Socket()
     {
+        // Гарантируем инициализацию Winsock2 перед созданием системного сокета.
+        EnsureWSAInitialized();
+
         socket_t handle = ::socket(family, type, protocol);
         if (handle != INVALID_SOCKET)
         {
@@ -223,11 +297,8 @@ namespace other::net::sockets
     // Закрывает сокет; при timeout > 0 (в мс) включает SO_LINGER, чтобы ядро успело дослать остаток буфера.
     bool Socket::Close(int timeout) noexcept
     {
-        if (IsClosed())
-        {
-            SET_NET_ERROR(SOCK_EBADF);
+        if (!EnsureCreated())
             return false;
-        }
 
         if (timeout > 0)
         {
@@ -239,7 +310,22 @@ namespace other::net::sockets
 
         if (CLOSE_SOCKET(_handle) == SOCKET_ERROR)
         {
-            SET_NET_ERROR(GET_NET_ERROR());
+            // Сохраняем системный код ошибки до изменения полей объекта.
+            const int err = GET_NET_ERROR();
+#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
+            // На Windows при WSAEWOULDBLOCK дескриптор остаётся открытым (неблокирующий сокет с SO_LINGER);
+            // при остальных ошибках сбрасываем дескриптор, чтобы избежать повторного закрытия.
+            if (err != WSAEWOULDBLOCK)
+            {
+                _handle  = INVALID_SOCKET;
+                _close_t = other::time::DateTime::Now();
+            }
+#else
+            // На Linux системный вызов close() всегда освобождает файловый дескриптор, даже вернув ошибку.
+            _handle  = INVALID_SOCKET;
+            _close_t = other::time::DateTime::Now();
+#endif
+            SET_NET_ERROR(err);
             return false;
         }
 
@@ -260,7 +346,7 @@ namespace other::net::sockets
     // Запрашивает и очищает отложенный код ошибки сокета из ядра ОС (опция SO_ERROR).
     int Socket::SockError() const noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return -1;
 
         int err = 0;
@@ -277,7 +363,7 @@ namespace other::net::sockets
     // Запрашивает у ядра ОС состояние опции SO_ACCEPTCONN (находится ли сокет в режиме listen).
     int Socket::SockAccept() const noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return -1;
 
         int acc = 0;
@@ -294,7 +380,7 @@ namespace other::net::sockets
     // Возвращает локальный порт, на который привязан сокет (в порядке байтов процессора).
     int Socket::LocalPort() const
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return -1;
 
         sockaddr_storage addr = {};
@@ -318,7 +404,7 @@ namespace other::net::sockets
     // Возвращает порт удалённого собеседника (работает только на подключённом сокете).
     int Socket::RemotePort() const
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return -1;
 
         sockaddr_storage peerAddr = {};
@@ -342,7 +428,7 @@ namespace other::net::sockets
     // Проверяет, привязан ли сокет к ненулевому локальному порту.
     bool Socket::IsBound() const noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         sockaddr_storage addr = {};
@@ -366,7 +452,7 @@ namespace other::net::sockets
     // Переводит серверный TCP-сокет в режим прослушивания входящих соединений.
     bool Socket::Listen(int backlog) noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         if (backlog < 0)
@@ -386,7 +472,7 @@ namespace other::net::sockets
     // Извлекает одного входящего клиента из очереди и возвращает отдельный Socket для общения с ним.
     Socket Socket::Accept() noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return Socket();
 
         sockaddr_storage clientAddr = {};
@@ -399,13 +485,27 @@ namespace other::net::sockets
             return Socket();
         }
 
-        return Socket(accepted);
+        Socket client(accepted);
+        if (!client.IsCreated())
+        {
+            // Если инициализация метаданных не удалась, закрываем принятый дескриптор, сохранив код ошибки.
+            const int err = GET_NET_ERROR();
+            CLOSE_SOCKET(accepted);
+            SET_NET_ERROR(err);
+            return Socket();
+        }
+
+#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
+        // На Windows принятый сокет наследует режим блокировки слушающего сокета.
+        client._blocking = _blocking;
+#endif
+        return client;
     }
 
     // Привязывает сокет к порту на всех локальных интерфейсах (0.0.0.0 для IPv4 или :: для IPv6).
     bool Socket::Bind(int port)
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         if (port < 0 || port > 65535)
@@ -452,7 +552,7 @@ namespace other::net::sockets
     // Привязывает сокет к конкретному локальному адресу и порту (поддерживает IPv4 на Dual-Stack сокете).
     bool Socket::Bind(const std::string& host, int port)
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         if (port < 0 || port > 65535)
@@ -512,7 +612,7 @@ namespace other::net::sockets
     // Задаёт максимальное время ожидания отправки (SO_SNDTIMEO) в миллисекундах (-1 или 0 = бесконечно).
     int Socket::SetSendTimeout(int milliseconds) noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return -1;
 
         int timeout = milliseconds;
@@ -552,7 +652,7 @@ namespace other::net::sockets
     // Задаёт максимальное время ожидания приёма (SO_RCVTIMEO) в миллисекундах (-1 или 0 = бесконечно).
     int Socket::SetRecvTimeout(int milliseconds) noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return -1;
 
         int timeout = milliseconds;
@@ -590,7 +690,7 @@ namespace other::net::sockets
     // Получает текущий таймаут отправки в миллисекундах (-1 означает бесконечное ожидание).
     int Socket::GetSendTimeout() const noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return -1;
 
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
@@ -624,7 +724,7 @@ namespace other::net::sockets
     // Получает текущий таймаут приёма в миллисекундах (-1 означает бесконечное ожидание).
     int Socket::GetRecvTimeout() const noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return -1;
 
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
@@ -657,7 +757,7 @@ namespace other::net::sockets
     // Задаёт размер системного буфера отправки ядра ОС (SO_SNDBUF).
     int Socket::SetSendBufferSize(int size) noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return -1;
 
         if (size <= 0)
@@ -679,7 +779,7 @@ namespace other::net::sockets
     // Задаёт размер системного буфера приёма ядра ОС (SO_RCVBUF).
     int Socket::SetRecvBufferSize(int size) noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return -1;
 
         if (size <= 0)
@@ -701,7 +801,7 @@ namespace other::net::sockets
     // Возвращает фактический размер системного буфера отправки ядра ОС (SO_SNDBUF).
     int Socket::GetSendBufferSize() const
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return -1;
 
         int bufferSize = 0;
@@ -718,7 +818,7 @@ namespace other::net::sockets
     // Возвращает фактический размер системного буфера приёма ядра ОС (SO_RCVBUF).
     int Socket::GetRecvBufferSize() const
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return -1;
 
         int bufferSize = 0;
@@ -735,7 +835,7 @@ namespace other::net::sockets
     // Запрещает дальнейшее чтение из сокета (полузакрытие канала приёма).
     void Socket::DoRecv()
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return;
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
         const int how = SD_RECEIVE;
@@ -749,7 +849,7 @@ namespace other::net::sockets
     // Запрещает дальнейшую отправку (посылает удалённой стороне TCP FIN).
     void Socket::DoSend()
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return;
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
         const int how = SD_SEND;
@@ -763,7 +863,7 @@ namespace other::net::sockets
     // Запрещает и приём, и отправку данных (полное полузакрытие перед Close).
     void Socket::DoBoth()
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return;
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
         const int how = SD_BOTH;
@@ -782,7 +882,7 @@ namespace other::net::sockets
     // Проверяет, активно ли соединение прямо сейчас без риска SIGPIPE и без извлечения данных из буфера ядра.
     bool Socket::IsConnected() const noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         // Проверяем, привязан ли сокет к удалённому адресу (peer).
@@ -819,7 +919,19 @@ namespace other::net::sockets
             if (_type == SOCK_STREAM && (revents & POLLIN))
             {
                 char peekByte = 0;
-                int n = static_cast<int>(::recv(_handle, &peekByte, 1, MSG_PEEK));
+                int peekFlags = MSG_PEEK;
+#if LIBOTHER_PLATFORM != LIBOTHER_PLATFORM_WINDOWS
+                // На Linux добавляем MSG_DONTWAIT, чтобы исключить блокировку при гонке с чтением.
+                peekFlags |= MSG_DONTWAIT;
+#endif
+                // Повторяем системный вызов при прерывании сигналом ОС (SOCK_EINTR).
+                int n = 0;
+                do
+                {
+                    n = static_cast<int>(::recv(_handle, &peekByte, 1, peekFlags));
+                }
+                while (n == SOCKET_ERROR && GET_NET_ERROR() == SOCK_EINTR);
+
                 if (n == 0)
                     return false;
 
@@ -839,7 +951,7 @@ namespace other::net::sockets
     // Возвращает число байтов, уже находящихся в буфере приёма ядра ОС (FIONREAD).
     int Socket::Available() const
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return -1;
 
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
@@ -870,7 +982,7 @@ namespace other::net::sockets
     // Возвращает локальный IP-адрес (и опционально порт) сокета в текстовом виде.
     std::string Socket::LocalAddress(bool includePort) const
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return "";
 
         sockaddr_storage addr = {};
@@ -921,7 +1033,7 @@ namespace other::net::sockets
     // Возвращает IP-адрес (и опционально порт) удалённой стороны соединения.
     std::string Socket::RemoteAddress(bool includePort) const
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return "";
 
         sockaddr_storage addr = {};
@@ -976,7 +1088,7 @@ namespace other::net::sockets
     // Включает/выключает SO_REUSEADDR (позволяет серверу быстро перезапускаться на том же порту).
     bool Socket::SetReuseAddress(bool enable)
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         int optVal = enable ? 1 : 0;
@@ -992,7 +1104,7 @@ namespace other::net::sockets
     // Проверяет, включена ли опция SO_REUSEADDR.
     bool Socket::IsReuseAddress() const
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         int optval = 0;
@@ -1009,7 +1121,7 @@ namespace other::net::sockets
     // Включает/выключает TCP Keep-Alive (SO_KEEPALIVE).
     bool Socket::SetKeepAlive(bool enable) noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         int optionValue = enable ? 1 : 0;
@@ -1024,7 +1136,7 @@ namespace other::net::sockets
     // Проверяет, включён ли TCP Keep-Alive.
     bool Socket::IsKeepAlive() const
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         int optionValue = 0;
@@ -1074,7 +1186,7 @@ namespace other::net::sockets
     // Переключает сокет между блокирующим (enable=true) и неблокирующим (enable=false) режимом.
     bool Socket::SetBlocking(bool enable)
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
@@ -1112,7 +1224,7 @@ namespace other::net::sockets
     // Проверяет, работает ли сокет сейчас в блокирующем режиме.
     bool Socket::IsBlocking() const noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
@@ -1132,7 +1244,7 @@ namespace other::net::sockets
     // Настраивает опцию SO_LINGER (управление поведением при закрытии сокета с неотправленными данными).
     int Socket::SetLingerState(bool enable, int seconds) noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return -1;
 
         // Ограничиваем время ожидания диапазоном unsigned short (0..65535), чтобы исключить переполнение.
@@ -1156,7 +1268,7 @@ namespace other::net::sockets
     // Читает текущие настройки SO_LINGER.
     int Socket::GetLingerState(bool& enable, int& seconds) const noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return -1;
 
         linger l_opt = {};
@@ -1175,11 +1287,8 @@ namespace other::net::sockets
     // Создаёт новый независимый сокет с теми же параметрами (_family, _type, _protocol).
     Socket Socket::SockClone() const noexcept
     {
-        if (IsClosed())
-        {
-            SET_NET_ERROR(SOCK_EBADF);
+        if (!EnsureCreated())
             return Socket();
-        }
 
         return Socket(_family, _type, _protocol);
     }
@@ -1204,7 +1313,10 @@ namespace other::net::sockets
     // Полностью закрывает сокет и сбрасывает все поля, метки времени и счётчики объекта.
     bool Socket::Dispose() noexcept
     {
-        bool result = Close();
+        // Закрываем сокет только если он открыт, чтобы не перезаписывать GET_NET_ERROR() и не маскировать ошибку Close().
+        bool result = true;
+        if (!IsClosed())
+            result = Close();
 
         _family    = 0;
         _type      = 0;
@@ -1216,13 +1328,13 @@ namespace other::net::sockets
         _bytesSent = 0;
         _bytesRecv = 0;
 
-        return result || IsClosed();
+        return result;
     }
 
     // Включает/выключает режим Dual-Stack на IPv6-сокете (IPV6_V6ONLY = 0 разрешает IPv4+IPv6).
     bool Socket::SetDualMode(bool enable) noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         if (_family != AF_INET6)
@@ -1244,7 +1356,7 @@ namespace other::net::sockets
     // Проверяет, включён ли режим Dual-Stack на IPv6-сокете.
     bool Socket::IsDualMode() const noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         if (_family != AF_INET6)
@@ -1267,7 +1379,7 @@ namespace other::net::sockets
     // Настраивает тонкие параметры TCP Keep-Alive.
     bool Socket::SetKeepAliveOptions(int idleSec, int intervalSec, int retryCount) noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         if (idleSec <= 0 || intervalSec <= 0 || retryCount <= 0)
@@ -1284,6 +1396,7 @@ namespace other::net::sockets
             return false;
         }
 
+#if defined(TCP_KEEPIDLE) && defined(TCP_KEEPINTVL) && defined(TCP_KEEPCNT)
         auto setOpt = [this](int optName, int val) noexcept -> bool
         {
             return ::setsockopt(_handle, IPPROTO_TCP, optName, reinterpret_cast<const char*>(&val), sizeof(val)) != SOCKET_ERROR;
@@ -1296,6 +1409,13 @@ namespace other::net::sockets
         }
 
         return true;
+#else
+        LIBOTHER_UNUSED(idleVal);
+        LIBOTHER_UNUSED(intervalVal);
+        LIBOTHER_UNUSED(retryCount);
+        SET_NET_ERROR(SOCK_ENOPROTOOPT);
+        return false;
+#endif
     }
 
     // Читает текущие параметры TCP Keep-Alive.
@@ -1305,9 +1425,10 @@ namespace other::net::sockets
         intervalSec = 0;
         retryCount  = 0;
 
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
+#if defined(TCP_KEEPIDLE) && defined(TCP_KEEPINTVL) && defined(TCP_KEEPCNT)
         auto getOpt = [this](int optName, int& outVal) noexcept -> bool
         {
             socklen_t len = sizeof(outVal);
@@ -1328,12 +1449,16 @@ namespace other::net::sockets
         intervalSec = FromPlatformKeepAliveInterval(rawInterval);
         retryCount  = rawCount;
         return true;
+#else
+        SET_NET_ERROR(SOCK_ENOPROTOOPT);
+        return false;
+#endif
     }
 
     // Задаёт TTL / Hop Limit для исходящих multicast-пакетов.
     bool Socket::SetMulticastTtl(int ttl) noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         if (ttl < 0 || ttl > 255)
@@ -1367,7 +1492,7 @@ namespace other::net::sockets
     // Возвращает TTL / Hop Limit для исходящих multicast-пакетов.
     int Socket::GetMulticastTtl() const noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return -1;
 
         int optval = 0;
@@ -1396,7 +1521,7 @@ namespace other::net::sockets
     // Задаёт исходящий сетевой интерфейс для multicast (IP_MULTICAST_IF / IPV6_MULTICAST_IF).
     bool Socket::SetMulticastInterface(const std::string& interfaceAddress) noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         if (_family == AF_INET)
@@ -1422,18 +1547,12 @@ namespace other::net::sockets
         }
         else if (_family == AF_INET6)
         {
+            // Разбираем строковый индекс интерфейса через std::from_chars с проверкой полного совпадения.
             unsigned int ifIndex = 0;
-            if (!interfaceAddress.empty())
+            if (!ParseInterfaceIndex(interfaceAddress, ifIndex))
             {
-                try
-                {
-                    ifIndex = static_cast<unsigned int>(std::stoul(interfaceAddress));
-                }
-                catch (...)
-                {
-                    SET_NET_ERROR(SOCK_EINVAL);
-                    return false;
-                }
+                SET_NET_ERROR(SOCK_EINVAL);
+                return false;
             }
 
             if (::setsockopt(_handle, IPPROTO_IPV6, IPV6_MULTICAST_IF, reinterpret_cast<const char*>(&ifIndex), sizeof(ifIndex)) == SOCKET_ERROR)
@@ -1452,7 +1571,7 @@ namespace other::net::sockets
     // Подписывает сокет на multicast-группу с явным указанием интерфейса/индекса.
     bool Socket::JoinMulticastGroup(const std::string& multicastAddress, const std::string& interfaceAddress) noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         if (_family == AF_INET)
@@ -1491,18 +1610,14 @@ namespace other::net::sockets
                 return false;
             }
 
-            if (!interfaceAddress.empty())
+            // Разбираем строковый индекс интерфейса через std::from_chars с проверкой полного совпадения.
+            unsigned int ifIndex = 0;
+            if (!ParseInterfaceIndex(interfaceAddress, ifIndex))
             {
-                try
-                {
-                    mreq.ipv6mr_interface = static_cast<unsigned int>(std::stoul(interfaceAddress));
-                }
-                catch (...)
-                {
-                    SET_NET_ERROR(SOCK_EINVAL);
-                    return false;
-                }
+                SET_NET_ERROR(SOCK_EINVAL);
+                return false;
             }
+            mreq.ipv6mr_interface = ifIndex;
 
             if (::setsockopt(_handle, IPPROTO_IPV6, IPV6_JOIN_GROUP, reinterpret_cast<const char*>(&mreq), sizeof(mreq)) == SOCKET_ERROR)
             {
@@ -1520,7 +1635,7 @@ namespace other::net::sockets
     // Отписывает сокет от multicast-группы с явным указанием интерфейса/индекса.
     bool Socket::LeaveMulticastGroup(const std::string& multicastAddress, const std::string& interfaceAddress) noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         if (_family == AF_INET)
@@ -1559,18 +1674,14 @@ namespace other::net::sockets
                 return false;
             }
 
-            if (!interfaceAddress.empty())
+            // Разбираем строковый индекс интерфейса через std::from_chars с проверкой полного совпадения.
+            unsigned int ifIndex = 0;
+            if (!ParseInterfaceIndex(interfaceAddress, ifIndex))
             {
-                try
-                {
-                    mreq.ipv6mr_interface = static_cast<unsigned int>(std::stoul(interfaceAddress));
-                }
-                catch (...)
-                {
-                    SET_NET_ERROR(SOCK_EINVAL);
-                    return false;
-                }
+                SET_NET_ERROR(SOCK_EINVAL);
+                return false;
             }
+            mreq.ipv6mr_interface = ifIndex;
 
             if (::setsockopt(_handle, IPPROTO_IPV6, IPV6_LEAVE_GROUP, reinterpret_cast<const char*>(&mreq), sizeof(mreq)) == SOCKET_ERROR)
             {
@@ -1588,7 +1699,7 @@ namespace other::net::sockets
     // Задаёт TOS / DSCP (IP_TOS / IPV6_TCLASS).
     bool Socket::SetTypeOfService(int tos) noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         if (tos < 0 || tos > 255)
@@ -1622,7 +1733,7 @@ namespace other::net::sockets
     // Читает TOS / DSCP (IP_TOS / IPV6_TCLASS).
     int Socket::GetTypeOfService() const noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return -1;
 
         int optval = 0;
@@ -1651,7 +1762,7 @@ namespace other::net::sockets
     // Включает/выключает SO_REUSEPORT (на Linux).
     bool Socket::SetReusePort(bool enable) noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
@@ -1673,7 +1784,7 @@ namespace other::net::sockets
     // Проверяет SO_REUSEPORT.
     bool Socket::IsReusePort() const noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
@@ -1695,7 +1806,7 @@ namespace other::net::sockets
     // Включает/выключает TCP_QUICKACK (на Linux).
     bool Socket::SetQuickAck(bool enable) noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
@@ -1717,7 +1828,7 @@ namespace other::net::sockets
     // Проверяет TCP_QUICKACK.
     bool Socket::IsQuickAck() const noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
@@ -1739,7 +1850,7 @@ namespace other::net::sockets
     // Блокирующее подключение к удалённому хосту (IP или доменное имя) и порту.
     bool Socket::Connect(const std::string& host, int port)
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         if (port < 0 || port > 65535)
@@ -1783,6 +1894,38 @@ namespace other::net::sockets
             }
 
             lastErr = GET_NET_ERROR();
+
+            // На неблокирующем сокете асинхронное подключение уже инициировано — прерываем перебор адресов.
+#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
+            if (lastErr == WSAEWOULDBLOCK || lastErr == WSAEINPROGRESS)
+                break;
+#else
+            if (lastErr == EINPROGRESS || lastErr == EWOULDBLOCK)
+                break;
+
+            // На Linux при прерывании connect() сигналом (EINTR) рукопожатие продолжается в ядре:
+            // дожидаемся завершения через poll(POLLOUT) и проверяем итоговый код через SO_ERROR.
+            if (lastErr == EINTR)
+            {
+                short revents = 0;
+                int pollRes = PollSingle(_handle, POLLOUT, -1, revents);
+                if (pollRes > 0)
+                {
+                    int sockErr = SockError();
+                    if (sockErr == 0 && (revents & (POLLERR | POLLHUP | POLLNVAL)) == 0)
+                    {
+                        success = true;
+                        break;
+                    }
+                    lastErr = (sockErr > 0) ? sockErr : SOCK_ECONNREFUSED;
+                }
+                else
+                {
+                    lastErr = GET_NET_ERROR();
+                    break;
+                }
+            }
+#endif
         }
 
         ::freeaddrinfo(res);
@@ -1799,7 +1942,7 @@ namespace other::net::sockets
     // Подключение с общим ограничением по времени (timeoutMs в мс) на все адреса из DNS.
     bool Socket::Connect(const std::string& host, int port, int timeoutMs)
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         // Отрицательный таймаут означает обычное блокирующее подключение без лимита времени.
@@ -1830,8 +1973,28 @@ namespace other::net::sockets
 
         // Запоминаем исходный режим блокировки и временно переводим сокет в неблокирующий режим.
         const bool wasBlocking = IsBlocking();
-        if (wasBlocking)
-            SetBlocking(false);
+        if (wasBlocking && !SetBlocking(false))
+        {
+            // Не удалось перевести сокет в неблокирующий режим — освобождаем список адресов и выходим.
+            const int err = GET_NET_ERROR();
+            ::freeaddrinfo(res);
+            SET_NET_ERROR(err);
+            return false;
+        }
+
+        // Закрывает и пересоздаёт системный дескриптор, чтобы не оставлять зависшее SYN-рукопожатие.
+        auto resetSocketForNextAttempt = [&]() noexcept -> bool
+        {
+            CLOSE_SOCKET(_handle);
+            _handle = ::socket(_family, _type, _protocol);
+            if (_handle == INVALID_SOCKET)
+                return false;
+
+            // Восстанавливаем Dual-Stack и неблокирующий режим на новом дескрипторе.
+            if (_family == AF_INET6 && dualMode)
+                SetDualMode(true);
+            return SetBlocking(false);
+        };
 
         using Clock = std::chrono::steady_clock;
         const auto deadline = Clock::now() + std::chrono::milliseconds(timeoutMs);
@@ -1867,18 +2030,20 @@ namespace other::net::sockets
                 continue;
             }
 
-            // Вычисляем остаток времени до общего дедлайна.
+            // Вычисляем остаток времени до общего дедлайна (с округлением вверх до целых мс).
             long remainingMs = 0;
             if (timeoutMs > 0)
             {
                 const auto now = Clock::now();
                 if (now >= deadline)
                 {
+                    // Прерываем незавершённое SYN-рукопожатие, пересоздав дескриптор.
+                    resetSocketForNextAttempt();
                     lastErr = SOCK_ETIMEDOUT;
                     break;
                 }
 
-                remainingMs = static_cast<long>(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count());
+                remainingMs = static_cast<long>(std::chrono::ceil<std::chrono::milliseconds>(deadline - now).count());
             }
 
             // Ждём завершения TCP-рукопожатия через poll/WSAPoll (готовность к записи POLLOUT).
@@ -1895,24 +2060,29 @@ namespace other::net::sockets
                 }
 
                 lastErr = (sockErr > 0) ? sockErr : SOCK_ECONNREFUSED;
+                // Перед попыткой следующего адреса пересоздаём сокет, чтобы сбросить состояние неудачного connect.
+                if (ptr->ai_next != nullptr && !resetSocketForNextAttempt())
+                    break;
             }
             else if (pollRes == 0)
             {
-                // Общий таймаут истёк — прекращаем дальнейшие попытки.
+                // Общий таймаут истёк — пересоздаём дескриптор, чтобы не оставлять зависший SYN в ядре.
+                resetSocketForNextAttempt();
                 lastErr = SOCK_ETIMEDOUT;
                 break;
             }
             else
             {
                 lastErr = GET_NET_ERROR();
+                resetSocketForNextAttempt();
                 break;
             }
         }
 
         ::freeaddrinfo(res);
 
-        // Восстанавливаем исходный блокирующий режим сокета.
-        if (wasBlocking)
+        // Восстанавливаем исходный блокирующий режим сокета, если дескриптор остался валидным.
+        if (wasBlocking && IsCreated())
             SetBlocking(true);
 
         // Записываем итоговый код ошибки после восстановления режима блокировки.
@@ -1925,7 +2095,7 @@ namespace other::net::sockets
     // Разрывает соединение (shutdown + close; на Windows при reuseSocket=true пробует DisconnectEx).
     bool Socket::Disconnect(bool reuseSocket)
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         // Вежливо останавливаем приём и отправку.
@@ -1942,14 +2112,18 @@ namespace other::net::sockets
             {
                 if (!fnDisconnectEx(_handle, nullptr, TF_REUSE_SOCKET, 0))
                 {
-                    SET_NET_ERROR(GET_NET_ERROR());
+                    // Сохраняем код ошибки DisconnectEx до вызова Close().
+                    const int err = GET_NET_ERROR();
                     Close();
+                    SET_NET_ERROR(err);
                     return false;
                 }
                 return true;
             }
-            SET_NET_ERROR(GET_NET_ERROR());
+            // Сохраняем код ошибки WSAIoctl до вызова Close().
+            const int err = GET_NET_ERROR();
             Close();
+            SET_NET_ERROR(err);
             return false;
 #else
             // На Linux TCP-сокет нельзя переиспользовать без закрытия.
@@ -1959,14 +2133,13 @@ namespace other::net::sockets
 #endif
         }
 
-        Close();
-        return true;
+        return Close();
     }
 
     // Проверяет, включён ли TCP_NODELAY (отключение алгоритма Нейгла).
     bool Socket::IsNoDelay() const noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         int optval = 0;
@@ -1983,7 +2156,7 @@ namespace other::net::sockets
     // Включает/выключает TCP_NODELAY.
     bool Socket::SetNoDelay(bool enable) noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         int optval = enable ? 1 : 0;
@@ -1999,7 +2172,7 @@ namespace other::net::sockets
     // Получает TTL (Time To Live / Hop Limit) для исходящих пакетов.
     short Socket::GetTtl() const
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return -1;
 
         int optval = 0;
@@ -2033,7 +2206,7 @@ namespace other::net::sockets
     // Устанавливает TTL (0..255) для исходящих пакетов.
     bool Socket::SetTtl(short value)
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         if (value < 0 || value > 255)
@@ -2072,7 +2245,7 @@ namespace other::net::sockets
     // Проверяет флаг запрета фрагментации IP-пакетов (Don't Fragment).
     bool Socket::IsDontFragment() const
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         int optval = 0;
@@ -2116,7 +2289,7 @@ namespace other::net::sockets
     // Включает или отключает флаг Don't Fragment.
     bool Socket::SetDontFragment(bool value)
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         if (_family == AF_INET)
@@ -2129,7 +2302,7 @@ namespace other::net::sockets
                 return false;
             }
 #else
-            int optval = value ? IP_PMTUDISC_DO : IP_PMTUDISC_WANT;
+            int optval = value ? IP_PMTUDISC_DO : IP_PMTUDISC_DONT;
             if (::setsockopt(_handle, IPPROTO_IP, IP_MTU_DISCOVER, reinterpret_cast<const char*>(&optval), sizeof(optval)) == SOCKET_ERROR)
             {
                 SET_NET_ERROR(GET_NET_ERROR());
@@ -2158,7 +2331,7 @@ namespace other::net::sockets
     // Проверяет, возвращаются ли исходящие multicast-пакеты на локальный сокет.
     bool Socket::IsMulticastLoopback() const
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         int optval = 0;
@@ -2187,7 +2360,7 @@ namespace other::net::sockets
     // Включает/выключает эхо-возврат multicast-пакетов на локальной машине.
     bool Socket::SetMulticastLoopback(bool enable)
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         int value  = enable ? 1 : 0;
@@ -2215,7 +2388,7 @@ namespace other::net::sockets
     // Подписывает UDP-сокет на multicast-группу (IPv4 или IPv6).
     bool Socket::JoinMulticastGroup(const std::string& multicastAddress) noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         if (_family == AF_INET)
@@ -2262,7 +2435,7 @@ namespace other::net::sockets
     // Отписывает UDP-сокет от multicast-группы.
     bool Socket::LeaveMulticastGroup(const std::string& multicastAddress) noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         if (_family == AF_INET)
@@ -2309,7 +2482,7 @@ namespace other::net::sockets
     // Разрешает/запрещает отправку широковещательных UDP-пакетов (SO_BROADCAST).
     bool Socket::SetBroadcast(bool enable) noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         int value = enable ? 1 : 0;
@@ -2325,7 +2498,7 @@ namespace other::net::sockets
     // Проверяет, разрешён ли broadcast на этом сокете.
     bool Socket::IsBroadcast() const noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         int optval = 0;
@@ -2342,7 +2515,7 @@ namespace other::net::sockets
     // Запрещает другим процессам привязываться к тому же порту (поддерживается только на Windows).
     bool Socket::SetExclusiveAddressUse(bool exclusive) noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
@@ -2364,7 +2537,7 @@ namespace other::net::sockets
     // Проверяет состояние SO_EXCLUSIVEADDRUSE (на Linux выставляет SOCK_ENOPROTOOPT и возвращает false).
     bool Socket::IsExclusiveAddressUse() const noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
@@ -2386,7 +2559,7 @@ namespace other::net::sockets
     // Отправляет порцию данных через подключённый сокет и учитывает отправленные байты в _bytesSent.
     int Socket::Send(const char* data, int size, int flags)
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return -1;
 
         if (data == nullptr || size <= 0)
@@ -2433,7 +2606,7 @@ namespace other::net::sockets
     // Гарантированно отправляет ровно size байт в цикле (повторяет вызов при EINTR).
     bool Socket::SendAll(const char* data, int size, int flags)
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         if (data == nullptr || size <= 0)
@@ -2478,7 +2651,7 @@ namespace other::net::sockets
     // Отправляет UDP-датаграмму на указанный адрес и порт без предварительного Connect().
     int Socket::SendTo(const char* data, int size, const std::string& toHost, int port, int flags)
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return -1;
 
         if ((data == nullptr && size > 0) || size < 0 || port < 0 || port > 65535)
@@ -2561,7 +2734,7 @@ namespace other::net::sockets
     // Принимает данные из подключённого сокета (0 = EOF, -1 с SOCK_EWOULDBLOCK = нет данных на неблокирующем сокете).
     int Socket::Recv(char* data, int size, int flags)
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return -1;
 
         if (data == nullptr || size <= 0)
@@ -2586,7 +2759,8 @@ namespace other::net::sockets
             return -1;
         }
 
-        if (result > 0)
+        // При MSG_PEEK данные не извлекаются из буфера ядра, поэтому счётчик _bytesRecv не увеличиваем.
+        if (result > 0 && (flags & MSG_PEEK) == 0)
             _bytesRecv += static_cast<uint64_t>(result);
 
         return result;
@@ -2607,7 +2781,7 @@ namespace other::net::sockets
     // Принимает UDP-датаграмму и записывает IP и порт отправителя в fromHost и fromPort.
     int Socket::RecvFrom(char* data, int size, std::string& fromHost, int& fromPort, int flags)
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return -1;
 
         if (data == nullptr || size <= 0)
@@ -2633,7 +2807,8 @@ namespace other::net::sockets
             return -1;
         }
 
-        if (result > 0)
+        // При MSG_PEEK данные не извлекаются из буфера ядра, поэтому счётчик _bytesRecv не увеличиваем.
+        if (result > 0 && (flags & MSG_PEEK) == 0)
             _bytesRecv += static_cast<uint64_t>(result);
 
         // Преобразуем IP отправителя в числовую строку без DNS-запросов (NI_NUMERICHOST).
@@ -2673,7 +2848,7 @@ namespace other::net::sockets
     // Гарантированно вычитывает ровно size байт в цикле (повторяет вызов при EINTR).
     bool Socket::RecvAll(char* data, int size, int flags)
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         if (data == nullptr || size <= 0)
@@ -2792,10 +2967,6 @@ namespace other::net::sockets
 
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
         int nfds = 0;
-#else
-        int nfds = static_cast<int>(maxDescriptor) + 1;
-#endif
-
         int activity = ::select(nfds,
             readSock.empty()  ? nullptr : &readSet,
             writeSock.empty() ? nullptr : &writeSet,
@@ -2807,6 +2978,60 @@ namespace other::net::sockets
             SET_NET_ERROR(GET_NET_ERROR());
             return -1;
         }
+#else
+        // Сохраняем исходные наборы дескрипторов для безопасного повтора ::select() после SOCK_EINTR.
+        const fd_set origReadSet  = readSet;
+        const fd_set origWriteSet = writeSet;
+        const fd_set origErrorSet = errorSet;
+
+        using Clock = std::chrono::steady_clock;
+        const auto deadline = (timeoutMs > 0) ? (Clock::now() + std::chrono::milliseconds(timeoutMs)) : Clock::time_point{};
+        const int nfds = static_cast<int>(maxDescriptor) + 1;
+
+        int activity = 0;
+        while (true)
+        {
+            readSet  = origReadSet;
+            writeSet = origWriteSet;
+            errorSet = origErrorSet;
+
+            activity = ::select(nfds,
+                readSock.empty()  ? nullptr : &readSet,
+                writeSock.empty() ? nullptr : &writeSet,
+                errorSock.empty() ? nullptr : &errorSet,
+                pTimeout);
+
+            if (activity != SOCKET_ERROR)
+                break;
+
+            const int err = GET_NET_ERROR();
+            if (err != SOCK_EINTR)
+            {
+                SET_NET_ERROR(err);
+                return -1;
+            }
+
+            // При прерывании сигналом пересчитываем остаток времени до дедлайна по монотонным часам.
+            if (timeoutMs > 0)
+            {
+                const auto now = Clock::now();
+                if (now >= deadline)
+                {
+                    activity = 0;
+                    break;
+                }
+
+                const auto remUs = std::chrono::ceil<std::chrono::microseconds>(deadline - now).count();
+                tv.tv_sec  = static_cast<decltype(tv.tv_sec)>(remUs / 1000000);
+                tv.tv_usec = static_cast<decltype(tv.tv_usec)>(remUs % 1000000);
+            }
+            else if (timeoutMs == 0)
+            {
+                tv.tv_sec  = 0;
+                tv.tv_usec = 0;
+            }
+        }
+#endif
 
         if (activity > 0)
         {
@@ -2837,7 +3062,7 @@ namespace other::net::sockets
     // Опрос готовности одного сокета к чтению через poll/WSAPoll.
     bool Socket::PollRead(long timeoutMs) const noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         short revents = 0;
@@ -2854,7 +3079,7 @@ namespace other::net::sockets
     // Опрос готовности одного сокета к отправке данных без блокировки.
     bool Socket::PollWrite(long timeoutMs) const noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
         short revents = 0;
@@ -2871,10 +3096,34 @@ namespace other::net::sockets
     // Опрос наличия ошибки или разрыва соединения на сокете.
     bool Socket::PollError(long timeoutMs) const noexcept
     {
-        if (!IsCreated())
+        if (!EnsureCreated())
             return false;
 
-        // Ошибки (POLLERR/POLLHUP/POLLNVAL) возвращаются в revents автоматически даже при events == 0.
+#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
+        // На Windows WSAPoll с events == 0 ведёт себя непредсказуемо; используем ::select() с exceptfds.
+        fd_set exceptSet;
+        FD_ZERO(&exceptSet);
+        FD_SET(_handle, &exceptSet);
+
+        timeval tv = {};
+        timeval* pTimeout = nullptr;
+        if (timeoutMs >= 0)
+        {
+            tv.tv_sec  = static_cast<decltype(tv.tv_sec)>(timeoutMs / 1000);
+            tv.tv_usec = static_cast<decltype(tv.tv_usec)>((timeoutMs % 1000) * 1000);
+            pTimeout   = &tv;
+        }
+
+        int result = ::select(0, nullptr, nullptr, &exceptSet, pTimeout);
+        if (result == SOCKET_ERROR)
+        {
+            SET_NET_ERROR(GET_NET_ERROR());
+            return false;
+        }
+
+        return (result > 0 && FD_ISSET(_handle, &exceptSet) != 0);
+#else
+        // На Linux ошибки (POLLERR/POLLHUP/POLLNVAL) возвращаются в revents автоматически даже при events == 0.
         short revents = 0;
         int result = PollSingle(_handle, 0, timeoutMs, revents);
         if (result < 0)
@@ -2884,5 +3133,6 @@ namespace other::net::sockets
         }
 
         return (result > 0 && (revents & (POLLERR | POLLHUP | POLLNVAL)) != 0);
+#endif
     }
 }

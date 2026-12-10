@@ -15,6 +15,7 @@
 
 #include "TCPClient.h"
 #include "ByteBuffer.h"
+#include "Utils.h"
 
 #include <atomic>
 #include <cstdlib>
@@ -32,8 +33,9 @@
  */
 int main(int argc, char* argv[])
 {
-	utils::InitConsoleUtf8();
-	
+    // Настраиваем кодовую страницу консоли на UTF-8 для корректного вывода кириллицы.
+    other::utils::InitConsoleUtf8();
+
     using namespace other::net::sockets;
 
     const std::string host = (argc >= 2) ? argv[1] : "127.0.0.1";

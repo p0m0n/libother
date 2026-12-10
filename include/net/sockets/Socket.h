@@ -58,11 +58,19 @@ namespace other::net::sockets
         uint64_t              _bytesSent;    ///< Накопительный счётчик успешно отправленных байтов.
         uint64_t              _bytesRecv;    ///< Накопительный счётчик успешно принятых байтов.
 
+        /**
+         * @brief Проверяет, создан ли системный дескриптор сокета; при закрытом сокете выставляет `SOCK_EBADF`.
+         * @return `true`, если дескриптор валиден (`_handle != INVALID_SOCKET`); `false` в противном случае.
+         * @note В отличие от `IsCreated()` и `IsClosed()`, при закрытом сокете записывает `SOCK_EBADF` в `GET_NET_ERROR()`.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
+        bool EnsureCreated() const noexcept;
+
     protected:
         /**
          * @brief Восстанавливает внутренние метаданные (`_type`, `_family`, `_protocol`, `_blocking`) по готовому дескриптору ОС.
          * @param [in] handle Валидный системный дескриптор сокета, переходящий под управление текущего объекта.
-         * @return `true` при успешной инициализации; `false`, если `handle == INVALID_SOCKET` (выставляет `SOCK_EBADF`).
+         * @return `true` при успешной инициализации; `false`, если `handle == INVALID_SOCKET` (`SOCK_EBADF`) или запрос `SO_TYPE` завершился ошибкой.
          * @note На Windows режим блокировки нельзя прочитать обратно из ОС, поэтому считается блокирующим по умолчанию.
          * @note Гарантированно не выбрасывает исключений (`noexcept`).
          */
@@ -503,7 +511,7 @@ namespace other::net::sockets
          * @param [in] intervalSec Интервал между повторными проверочными пакетами в секундах (`> 0`).
          * @param [in] retryCount  Количество неотвеченных проверок до разрыва соединения ядром (`> 0`).
          * @return `true` при успехе; `false` при некорректных аргументах или переполнении (`SOCK_EINVAL`), закрытом сокете или ошибке ОС.
-         * @note Преобразование секунд в единицы ОС (миллисекунды на Windows, секунды на Linux) выполняется автоматически.
+         * @note Опции `TCP_KEEPIDLE` и `TCP_KEEPINTVL` принимают секунды как на Windows, так и на Linux.
          *       Для активации самого механизма также включите `SetKeepAlive(true)`. Гарантированно не выбрасывает исключений (`noexcept`).
          */
         bool SetKeepAliveOptions(int idleSec, int intervalSec, int retryCount) noexcept;
@@ -880,9 +888,9 @@ namespace other::net::sockets
          */
         bool PollWrite(long timeoutMs = 0) const noexcept;
         /**
-         * @brief Проверяет через `poll`/`WSAPoll`, произошла ли ошибка или разрыв соединения на сокете.
+         * @brief Проверяет, произошла ли ошибка или разрыв соединения на сокете (`::select()` с `exceptfds` на Windows, `::poll()` на Linux).
          * @param [in] timeoutMs Время ожидания в миллисекундах (`0` — мгновенная проверка; `< 0` — ждать бесконечно).
-         * @return `true`, если обнаружен флаг `POLLERR`, `POLLHUP` или `POLLNVAL`; `false` иначе или при ошибке опроса.
+         * @return `true`, если обнаружена ошибка/исключительное событие на сокете; `false` иначе или при ошибке опроса.
          * @note Гарантированно не выбрасывает исключений (`noexcept`).
          */
         bool PollError(long timeoutMs = 0) const noexcept;

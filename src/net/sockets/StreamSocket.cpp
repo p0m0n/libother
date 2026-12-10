@@ -1,6 +1,7 @@
 #include "StreamSocket.h"
 #include "Utils.h"
-#include "private\PrivateGlobal.hpp"
+#include "private/PrivateGlobal.hpp"
+#include <cstdarg>
 
 namespace other::net::sockets
 {
@@ -416,7 +417,8 @@ namespace other::net::sockets
         return result;
     }
 
-    // Буферизованно читает строку до символа delimiter (обычно '\n'), отбрасывая '\r' и проверяя maxLength.
+    // Буферизованно читает строку до символа delimiter (обычно '\n'), учитывая все принятые байты в maxLength
+    // и отбрасывая только один завершающий '\r' непосредственно перед '\n'.
     std::string StreamSocket::ReadLine(char delimiter, size_t maxLength)
     {
         if (_socket.IsClosed() && BufferedBytes() == 0)
@@ -428,13 +430,14 @@ namespace other::net::sockets
         std::string line;
         char ch = 0;
         bool connectionClosed = false;
+        size_t totalReceived  = 0;
 
         while (true)
         {
             int bytesRead = ReadNextByte(ch);
             if (bytesRead < 0)
                 return "";
-			
+
             if (bytesRead == 0)
             {
                 connectionClosed = true;
@@ -444,20 +447,23 @@ namespace other::net::sockets
             if (ch == delimiter)
                 break;
 
-            // Отбрасываем '\r', чтобы строки с CRLF ("\r\n") читались одинаково на Windows и Linux.
-            if (ch != '\r')
+            // Учитываем каждый принятый байт (включая '\r') в лимите maxLength для защиты от DoS-потока из '\r'.
+            if (maxLength > 0 && totalReceived >= maxLength)
             {
-                if (maxLength > 0 && line.size() >= maxLength)
-                {
-                    SetStreamError(SOCK_EMSGSIZE);
-                    return "";
-                }
-                line.push_back(ch);
+                SetStreamError(SOCK_EMSGSIZE);
+                return "";
             }
+
+            ++totalReceived;
+            line.push_back(ch);
         }
 
+        // При разделителе '\n' и штатном завершении строки убираем только один завершающий '\r' из пары CRLF ("\r\n").
+        if (delimiter == '\n' && !connectionClosed && !line.empty() && line.back() == '\r')
+            line.pop_back();
+
         // Если соединение закрылось и до EOF не было прочитано ни одного символа — фиксируем ошибку.
-        if (connectionClosed && line.empty())
+        if (connectionClosed && totalReceived == 0)
         {
             SetStreamError(SOCK_ENOTCONN);
             return "";
@@ -578,36 +584,59 @@ namespace other::net::sockets
             return -1;
         }
 
+        // Локальный RAII-страж для va_list: гарантирует вызов va_end() при любом выходе, включая std::bad_alloc.
+        struct VaListGuard
+        {
+            va_list& list;
+            bool     active;
+
+            explicit VaListGuard(va_list& target) noexcept : list(target), active(true) {}
+            ~VaListGuard() noexcept
+            {
+                if (active)
+                    va_end(list);
+            }
+            void Release() noexcept
+            {
+                if (active)
+                {
+                    va_end(list);
+                    active = false;
+                }
+            }
+
+            VaListGuard(const VaListGuard&) = delete;
+            VaListGuard& operator=(const VaListGuard&) = delete;
+        };
+
         va_list args;
         va_start(args, format);
+        VaListGuard argsGuard(args);
 
         va_list argsCopy;
         va_copy(argsCopy, args);
+        VaListGuard argsCopyGuard(argsCopy);
 
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
         const _locale_t cLoc = NumericCLocale::Instance().Handle();
 
         // Первый проход: вычисляем точную длину строки в числовой C-локали (точка '.' независимо от setlocale).
         const int size = (cLoc != nullptr) ? ::_vscprintf_l(format, cLoc, argsCopy) : std::vsnprintf(nullptr, 0, format, argsCopy);
-        va_end(argsCopy);
+        argsCopyGuard.Release();
 
         if (size < 0)
         {
-            va_end(args);
             SetStreamError(SOCK_EINVAL);
             return -1;
         }
 
         if (size == 0)
-        {
-            va_end(args);
             return 0;
-        }
 
-        // Выделяем буфер ровно под результат + '\0' и форматируем текст в той же C-локали.
+        // Выделяем буфер ровно под результат + '\0' и форматируем текст в той же C-локали (argsGuard вызовет va_end при bad_alloc).
         std::vector<char> buffer(static_cast<size_t>(size) + 1U, '\0');
         const int written = (cLoc != nullptr) ? ::_vsnprintf_l(buffer.data(), buffer.size(), format, cLoc, args) : std::vsnprintf(buffer.data(), buffer.size(), format, args);
-        va_end(args);
+        argsGuard.Release();
 
         if (written < 0)
         {
@@ -618,24 +647,22 @@ namespace other::net::sockets
         // На Linux временно переключаем локаль только текущего потока (безопасно при исключении std::bad_alloc).
         ScopedThreadCLocale localeGuard(NumericCLocale::Instance().Handle());
 
+        // Первый проход: определяем точную длину отформатированной строки.
         const int size = std::vsnprintf(nullptr, 0, format, argsCopy);
-        va_end(argsCopy);
+        argsCopyGuard.Release();
 
         if (size < 0)
         {
-            va_end(args);
             SetStreamError(SOCK_EINVAL);
             return -1;
         }
         if (size == 0)
-        {
-            va_end(args);
             return 0;
-        }
 
+        // Выделяем буфер ровно под результат + '\0'; при std::bad_alloc страж argsGuard гарантированно вызовет va_end(args).
         std::vector<char> buffer(static_cast<size_t>(size) + 1U, '\0');
         const int written = std::vsnprintf(buffer.data(), buffer.size(), format, args);
-        va_end(args);
+        argsGuard.Release();
 
         if (written < 0)
         {

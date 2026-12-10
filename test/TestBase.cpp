@@ -199,7 +199,10 @@ static BaseTest Base85TestPDF[] =
     {"foobar",       "<~AoDTs@<)~>"},
 };
 
-static void RunGroup(const std::string& name, BaseTest* tests, size_t count, const base::BaseType& typeId)
+using EncodeFn = bool(*)(const std::vector<uint8_t>&, std::string&);
+using DecodeFn = bool(*)(const std::string&, std::vector<uint8_t>&);
+
+static void RunGroup(const std::string& name, BaseTest* tests, size_t count, EncodeFn encodeFn, DecodeFn decodeFn)
 {
     std::cout << "\n>>> Starting " << name << " Tests..." << std::endl;
     int passed = 0;
@@ -214,10 +217,10 @@ static void RunGroup(const std::string& name, BaseTest* tests, size_t count, con
         std::vector<uint8_t> actualDecBin;
 
         // Тест кодирования
-        base::Encode(inputBin, actualEnc, typeId);
+        encodeFn(inputBin, actualEnc);
 
         // Тест декодирования
-        bool decOk = base::Decode(actualEnc, actualDecBin, typeId);
+        bool decOk = decodeFn(actualEnc, actualDecBin);
         std::string actualDecStr(actualDecBin.begin(), actualDecBin.end());
 
         // Проверка
@@ -254,178 +257,192 @@ static void RunGroup(const std::string& name, BaseTest* tests, size_t count, con
 
 int main() 
 {  
-    RunGroup("BASE-16",            Base16Test,           ARRAY_SIZE(Base16Test),           base::BaseType::BASE16);
-    RunGroup("BASE-26",            Base26Test,           ARRAY_SIZE(Base26Test),           base::BaseType::BASE26);
-    RunGroup("BASE-32",            Base32Test,           ARRAY_SIZE(Base32Test),           base::BaseType::BASE32);
-    RunGroup("BASE-32-HEX",        Base32HEXTest,        ARRAY_SIZE(Base32HEXTest),        base::BaseType::BASE32_HEX);
-    RunGroup("BASE-32-CROCKFORD",  Base32CrockfordTest,  ARRAY_SIZE(Base32CrockfordTest),  base::BaseType::BASE32_CROCKFORD);
-	RunGroup("BASE-36",            Base36Test,           ARRAY_SIZE(Base36Test),           base::BaseType::BASE36);
-    RunGroup("BASE-45",            Base45Test,           ARRAY_SIZE(Base45Test),           base::BaseType::BASE45);
-	RunGroup("BASE-58-FLICKR",     Base58FlickrTest,     ARRAY_SIZE(Base58FlickrTest),     base::BaseType::BASE58_FLICKR);
-    RunGroup("BASE-58-RIPPLE",     Base58RippleTest,     ARRAY_SIZE(Base58RippleTest),     base::BaseType::BASE58_RIPPLE);
-    RunGroup("BASE-58-BITCOIN",    Base58BitcoinTest,    ARRAY_SIZE(Base58BitcoinTest),    base::BaseType::BASE58_BITCOIN);
-    RunGroup("BASE-62",            Base62Test,           ARRAY_SIZE(Base62Test),           base::BaseType::BASE62);
-    RunGroup("BASE-64",            Base64Test,           ARRAY_SIZE(Base64Test),           base::BaseType::BASE64);
-    RunGroup("BASE-64-URL",        Base64TestURL,        ARRAY_SIZE(Base64TestURL),        base::BaseType::BASE64_URL);
-    RunGroup("BASE-85-MATH",       Base85TestMath,       ARRAY_SIZE(Base85TestMath),       base::BaseType::BASE85_MATH);
-    RunGroup("BASE-85-Z85",        Base85Z85Test,        ARRAY_SIZE(Base85Z85Test),        base::BaseType::BASE85_Z85);
-    RunGroup("BASE-85-ASCII85",    Base85AsciiTest,      ARRAY_SIZE(Base85AsciiTest),      base::BaseType::BASE85_ASCII85);
-    RunGroup("BASE-85-PDF",        Base85TestPDF,        ARRAY_SIZE(Base85TestPDF),        base::BaseType::BASE85_PDF);
+    RunGroup("BASE-16",            Base16Test,           ARRAY_SIZE(Base16Test),           base::EncodeBase16,          base::DecodeBase16);
+    RunGroup("BASE-26",            Base26Test,           ARRAY_SIZE(Base26Test),           base::EncodeBase26,          base::DecodeBase26);
+    RunGroup("BASE-32",            Base32Test,           ARRAY_SIZE(Base32Test),           base::EncodeBase32,          base::DecodeBase32);
+    RunGroup("BASE-32-HEX",        Base32HEXTest,        ARRAY_SIZE(Base32HEXTest),        base::EncodeBase32Hex,       base::DecodeBase32Hex);
+    RunGroup("BASE-32-CROCKFORD",  Base32CrockfordTest,  ARRAY_SIZE(Base32CrockfordTest),  base::EncodeBase32Crockford, base::DecodeBase32Crockford);
+    RunGroup("BASE-36",            Base36Test,           ARRAY_SIZE(Base36Test),           base::EncodeBase36,          base::DecodeBase36);
+    RunGroup("BASE-45",            Base45Test,           ARRAY_SIZE(Base45Test),           base::EncodeBase45,          base::DecodeBase45);
+    RunGroup("BASE-58-FLICKR",     Base58FlickrTest,     ARRAY_SIZE(Base58FlickrTest),     base::EncodeBase58Flickr,    base::DecodeBase58Flickr);
+    RunGroup("BASE-58-RIPPLE",     Base58RippleTest,     ARRAY_SIZE(Base58RippleTest),     base::EncodeBase58Ripple,    base::DecodeBase58Ripple);
+    RunGroup("BASE-58-BITCOIN",    Base58BitcoinTest,    ARRAY_SIZE(Base58BitcoinTest),    base::EncodeBase58Bitcoin,   base::DecodeBase58Bitcoin);
+    RunGroup("BASE-62",            Base62Test,           ARRAY_SIZE(Base62Test),           base::EncodeBase62,          base::DecodeBase62);
+    RunGroup("BASE-64",            Base64Test,           ARRAY_SIZE(Base64Test),           base::EncodeBase64,          base::DecodeBase64);
+    RunGroup("BASE-64-URL",        Base64TestURL,        ARRAY_SIZE(Base64TestURL),        base::EncodeBase64Url,       base::DecodeBase64Url);
+    RunGroup("BASE-85-MATH",       Base85TestMath,       ARRAY_SIZE(Base85TestMath),       base::EncodeBase85Math,      base::DecodeBase85Math);
+    RunGroup("BASE-85-Z85",        Base85Z85Test,        ARRAY_SIZE(Base85Z85Test),        base::EncodeBase85Z85,       base::DecodeBase85Z85);
+    RunGroup("BASE-85-ASCII85",    Base85AsciiTest,      ARRAY_SIZE(Base85AsciiTest),      base::EncodeBase85Ascii85,   base::DecodeBase85Ascii85);
+    RunGroup("BASE-85-PDF",        Base85TestPDF,        ARRAY_SIZE(Base85TestPDF),        base::EncodeBase85Pdf,       base::DecodeBase85Pdf);
+
+    // Тест кодирования и декодирования PEM-сертификата
+    std::cout << "\n>>> Starting PEM (Base64 + Markers) Test..." << std::endl;
+    const std::string sampleDerStr = "Sample X.509 DER payload for testing PEM Base64 wrapping at 64 characters per line!";
+    const std::vector<uint8_t> sampleDer(sampleDerStr.begin(), sampleDerStr.end());
+    std::string pemOut;
+    std::vector<uint8_t> derDecoded;
+    const bool pemEncOk = base::EncodePem(sampleDer, pemOut, PEM_BEGIN_CERTIFICATE, PEM_END_CERTIFICATE);
+    const bool pemDecOk = base::DecodePem(pemOut, derDecoded, PEM_BEGIN_CERTIFICATE, PEM_END_CERTIFICATE);
+    std::cout << "    [" << ((pemEncOk && pemDecOk && derDecoded == sampleDer) ? " OK " : "FAIL") << "] => PEM_BEGIN_CERTIFICATE round-trip" << std::endl;
 
     return 0;
 }
 
 /*
->>> Starting BASE-16 Tests...
-    [ OK ] => " "
-    [ OK ] => "f"
-    [ OK ] => "fo"
-    [ OK ] => "foo"
-    [ OK ] => "foob"
-    [ OK ] => "fooba"
-    [ OK ] => "foobar"
+>> > Starting BASE - 16 Tests...
+[OK] = > " "
+[OK] = > "f"
+[OK] = > "fo"
+[OK] = > "foo"
+[OK] = > "foob"
+[OK] = > "fooba"
+[OK] = > "foobar"
 
->>> Starting BASE-26 Tests...
-    [ OK ] => " "
-    [ OK ] => "f"
-    [ OK ] => "fo"
-    [ OK ] => "foo"
-    [ OK ] => "foob"
-    [ OK ] => "fooba"
-    [ OK ] => "foobar"
+>> > Starting BASE - 26 Tests...
+[OK] = > " "
+[OK] = > "f"
+[OK] = > "fo"
+[OK] = > "foo"
+[OK] = > "foob"
+[OK] = > "fooba"
+[OK] = > "foobar"
 
->>> Starting BASE-32 Tests...
-    [ OK ] => " "
-    [ OK ] => "f"
-    [ OK ] => "fo"
-    [ OK ] => "foo"
-    [ OK ] => "foob"
-    [ OK ] => "fooba"
-    [ OK ] => "foobar"
+>> > Starting BASE - 32 Tests...
+[OK] = > " "
+[OK] = > "f"
+[OK] = > "fo"
+[OK] = > "foo"
+[OK] = > "foob"
+[OK] = > "fooba"
+[OK] = > "foobar"
 
->>> Starting BASE-32-HEX Tests...
-    [ OK ] => " "
-    [ OK ] => "f"
-    [ OK ] => "fo"
-    [ OK ] => "foo"
-    [ OK ] => "foob"
-    [ OK ] => "fooba"
-    [ OK ] => "foobar"
+>> > Starting BASE - 32 - HEX Tests...
+[OK] = > " "
+[OK] = > "f"
+[OK] = > "fo"
+[OK] = > "foo"
+[OK] = > "foob"
+[OK] = > "fooba"
+[OK] = > "foobar"
 
->>> Starting BASE-32-CROCKFORD Tests...
-    [ OK ] => " "
-    [ OK ] => "f"
-    [ OK ] => "fo"
-    [ OK ] => "foo"
-    [ OK ] => "foob"
-    [ OK ] => "fooba"
-    [ OK ] => "foobar"
+>> > Starting BASE - 32 - CROCKFORD Tests...
+[OK] = > " "
+[OK] = > "f"
+[OK] = > "fo"
+[OK] = > "foo"
+[OK] = > "foob"
+[OK] = > "fooba"
+[OK] = > "foobar"
 
->>> Starting BASE-36 Tests...
-    [ OK ] => " "
-    [ OK ] => "f"
-    [ OK ] => "fo"
-    [ OK ] => "foo"
-    [ OK ] => "foob"
-    [ OK ] => "fooba"
-    [ OK ] => "foobar"
+>> > Starting BASE - 36 Tests...
+[OK] = > " "
+[OK] = > "f"
+[OK] = > "fo"
+[OK] = > "foo"
+[OK] = > "foob"
+[OK] = > "fooba"
+[OK] = > "foobar"
 
->>> Starting BASE-45 Tests...
-    [ OK ] => " "
-    [ OK ] => "f"
-    [ OK ] => "fo"
-    [ OK ] => "foo"
-    [ OK ] => "foob"
-    [ OK ] => "fooba"
-    [ OK ] => "foobar"
+>> > Starting BASE - 45 Tests...
+[OK] = > " "
+[OK] = > "f"
+[OK] = > "fo"
+[OK] = > "foo"
+[OK] = > "foob"
+[OK] = > "fooba"
+[OK] = > "foobar"
 
->>> Starting BASE-58-FLICKR Tests...
-    [ OK ] => " "
-    [ OK ] => "f"
-    [ OK ] => "fo"
-    [ OK ] => "foo"
-    [ OK ] => "foob"
-    [ OK ] => "fooba"
-    [ OK ] => "foobar"
+>> > Starting BASE - 58 - FLICKR Tests...
+[OK] = > " "
+[OK] = > "f"
+[OK] = > "fo"
+[OK] = > "foo"
+[OK] = > "foob"
+[OK] = > "fooba"
+[OK] = > "foobar"
 
->>> Starting BASE-58-RIPPLE Tests...
-    [ OK ] => " "
-    [ OK ] => "f"
-    [ OK ] => "fo"
-    [ OK ] => "foo"
-    [ OK ] => "foob"
-    [ OK ] => "fooba"
-    [ OK ] => "foobar"
+>> > Starting BASE - 58 - RIPPLE Tests...
+[OK] = > " "
+[OK] = > "f"
+[OK] = > "fo"
+[OK] = > "foo"
+[OK] = > "foob"
+[OK] = > "fooba"
+[OK] = > "foobar"
 
->>> Starting BASE-58-BITCOIN Tests...
-    [ OK ] => " "
-    [ OK ] => "f"
-    [ OK ] => "fo"
-    [ OK ] => "foo"
-    [ OK ] => "foob"
-    [ OK ] => "fooba"
-    [ OK ] => "foobar"
+>> > Starting BASE - 58 - BITCOIN Tests...
+[OK] = > " "
+[OK] = > "f"
+[OK] = > "fo"
+[OK] = > "foo"
+[OK] = > "foob"
+[OK] = > "fooba"
+[OK] = > "foobar"
+[OK] = > "Hello World!"
+[OK] = > "The quick brown fox jumps over the lazy dog."
 
->>> Starting BASE-62 Tests...
-    [ OK ] => " "
-    [ OK ] => "f"
-    [ OK ] => "fo"
-    [ OK ] => "foo"
-    [ OK ] => "foob"
-    [ OK ] => "fooba"
-    [ OK ] => "foobar"
+>> > Starting BASE - 62 Tests...
+[OK] = > " "
+[OK] = > "f"
+[OK] = > "fo"
+[OK] = > "foo"
+[OK] = > "foob"
+[OK] = > "fooba"
+[OK] = > "foobar"
 
->>> Starting BASE-64 Tests...
-    [ OK ] => " "
-    [ OK ] => "f"
-    [ OK ] => "fo"
-    [ OK ] => "foo"
-    [ OK ] => "foob"
-    [ OK ] => "fooba"
-    [ OK ] => "foobar"
+>> > Starting BASE - 64 Tests...
+[OK] = > " "
+[OK] = > "f"
+[OK] = > "fo"
+[OK] = > "foo"
+[OK] = > "foob"
+[OK] = > "fooba"
+[OK] = > "foobar"
 
->>> Starting BASE-64-URL Tests...
-    [ OK ] => " "
-    [ OK ] => "f"
-    [ OK ] => "fo"
-    [ OK ] => "foo"
-    [ OK ] => "foob"
-    [ OK ] => "fooba"
-    [ OK ] => "foobar"
+>> > Starting BASE - 64 - URL Tests...
+[OK] = > " "
+[OK] = > "f"
+[OK] = > "fo"
+[OK] = > "foo"
+[OK] = > "foob"
+[OK] = > "fooba"
+[OK] = > "foobar"
 
->>> Starting BASE-85-MATH Tests...
-    [ OK ] => " "
-    [ OK ] => "f"
-    [ OK ] => "fo"
-    [ OK ] => "foo"
-    [ OK ] => "foob"
-    [ OK ] => "fooba"
-    [ OK ] => "foobar"
+>> > Starting BASE - 85 - MATH Tests...
+[OK] = > " "
+[OK] = > "f"
+[OK] = > "fo"
+[OK] = > "foo"
+[OK] = > "foob"
+[OK] = > "fooba"
+[OK] = > "foobar"
 
->>> Starting BASE-85-Z85 Tests...
-    [ OK ] => " "
-    [ OK ] => "f"
-    [ OK ] => "fo"
-    [ OK ] => "foo"
-    [ OK ] => "foob"
-    [ OK ] => "fooba"
-    [ OK ] => "foobar"
+>> > Starting BASE - 85 - Z85 Tests...
+[OK] = > " "
+[OK] = > "f"
+[OK] = > "fo"
+[OK] = > "foo"
+[OK] = > "foob"
+[OK] = > "fooba"
+[OK] = > "foobar"
 
->>> Starting BASE-85-ASCII85 Tests...
-    [ OK ] => " "
-    [ OK ] => "f"
-    [ OK ] => "fo"
-    [ OK ] => "foo"
-    [ OK ] => "foob"
-    [ OK ] => "fooba"
-    [ OK ] => "foobar"
+>> > Starting BASE - 85 - ASCII85 Tests...
+[OK] = > " "
+[OK] = > "f"
+[OK] = > "fo"
+[OK] = > "foo"
+[OK] = > "foob"
+[OK] = > "fooba"
+[OK] = > "foobar"
 
->>> Starting BASE-85-PDF Tests...
-    [ OK ] => "f"
-    [ OK ] => "fo"
-    [ OK ] => "foo"
-    [ OK ] => "foob"
-    [ OK ] => "fooba"
-    [ OK ] => "foobar"
+>> > Starting BASE - 85 - PDF Tests...
+[OK] = > "f"
+[OK] = > "fo"
+[OK] = > "foo"
+[OK] = > "foob"
+[OK] = > "fooba"
+[OK] = > "foobar"
 
+>> > Starting PEM(Base64 + Markers) Test...
+[OK] = > PEM_BEGIN_CERTIFICATE round - trip
 */

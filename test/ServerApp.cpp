@@ -64,7 +64,7 @@ namespace
             std::memcpy(&netLen, buf.data(), sizeof(netLen));
             const uint32_t payLen = ntohl(netLen);
 
-            if (payLen > StreamSocket::DefaultMaxPacketSize)
+            if (payLen > SocketStream::DefaultMaxPacketSize)
             {
                 std::cerr << "\n[SERVER] Клиент #" << clientId << " прислал слишком большой пакет (" << payLen << " Б) — отключаем.\n> " << std::flush;
                 server.DisconnectClient(clientId, false);

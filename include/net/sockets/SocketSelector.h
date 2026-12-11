@@ -229,7 +229,7 @@ namespace other::net::sockets
          * @brief Добавляет сокет в селектор или обновляет его маску событий и указатель за $O(1)$.
          *
          * Если сокет уже находится в селекторе, обновляются его флаги отслеживания (`watchRead`, `watchWrite`,
-         * `edgeTriggered`) и актуальный указатель в `_sockets`. Для `StreamSocket` передавайте `stream.SockInternal()`.
+         * `edgeTriggered`) и актуальный указатель в `_sockets`. Для `SocketStream` передавайте `stream.SockInternal()`.
          * Обеспечивает строгую гарантию исключений: при `std::bad_alloc` или ошибке `epoll_ctl` состояние не повреждается.
          * @param [in] socket        Ссылка на открытый объект `Socket`.
          * @param [in] watchRead     Если `true` — отслеживать входящие данные (`POLLIN` / `EPOLLIN`) и закрытие соединения.

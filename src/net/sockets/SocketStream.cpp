@@ -1,4 +1,4 @@
-#include "StreamSocket.h"
+#include "SocketStream.h"
 #include "Utils.h"
 #include "private/PrivateGlobal.hpp"
 #include <cstdarg>
@@ -8,13 +8,13 @@ namespace other::net::sockets
     using namespace other::utils;
 	
 	// Внутренний помощник: возвращает число непрочитанных байтов в локальном буфере предчтения `_readBuf`.
-	size_t StreamSocket::BufferedBytes() const noexcept 
+	size_t SocketStream::BufferedBytes() const noexcept 
 	{
 		return _readBuf.Remaining(); 
 	}
 	
     // Переводит поток в состояние ошибки (после этого `if (stream)` вернёт false до вызова ClearError()).
-    void StreamSocket::SetStreamError(int errCode) noexcept
+    void SocketStream::SetStreamError(int errCode) noexcept
     {
         _good      = false;
         _lastError = errCode;
@@ -23,7 +23,7 @@ namespace other::net::sockets
 
     // Отдаёт 1 байт из локального буфера предчтения _readBuf (ByteBuffer).
     // При опустошении делает один системный вызов recv() до 4 КБ (с автоматическим повтором при EINTR).
-    int StreamSocket::ReadNextByte(char& outCh)
+    int SocketStream::ReadNextByte(char& outCh)
     {
         if (_readBuf.Remaining() == 0)
         {
@@ -67,7 +67,7 @@ namespace other::net::sockets
     }
 
     // Конструктор для lvalue-сокета: забирает владение через std::move без выделения памяти.
-    StreamSocket::StreamSocket(Socket& socket) noexcept
+    SocketStream::SocketStream(Socket& socket) noexcept
         : _socket(std::move(socket)) // Перемещаем сокет внутрь потока (исходный объект становится пустым).
         , _readBuf(0)                // Буфер предчтения выделяется лениво при первом вызове ReadNextByte().
         , _good(true)                // Поток изначально в исправном состоянии.
@@ -75,8 +75,8 @@ namespace other::net::sockets
     {
     }
 
-    // Конструктор для временного сокета (например: StreamSocket s(server.Accept());).
-    StreamSocket::StreamSocket(Socket&& socket) noexcept
+    // Конструктор для временного сокета (например: SocketStream s(server.Accept());).
+    SocketStream::SocketStream(Socket&& socket) noexcept
         : _socket(std::move(socket)) // Забираем владение временным сокетом.
         , _readBuf(0)                // Ленивый буфер предчтения гарантирует безопасность noexcept.
         , _good(true)
@@ -85,7 +85,7 @@ namespace other::net::sockets
     }
 
     // Конструктор перемещения: переносит ресурсы и переводит источник в закрытое состояние.
-    StreamSocket::StreamSocket(StreamSocket&& other) noexcept
+    SocketStream::SocketStream(SocketStream&& other) noexcept
         : _socket(std::move(other._socket))
         , _readBuf(std::move(other._readBuf))
         , _good(other._good)
@@ -96,7 +96,7 @@ namespace other::net::sockets
     }
 
     // Оператор перемещающего присваивания: закрывает текущий поток и переносит состояние other.
-    StreamSocket& StreamSocket::operator=(StreamSocket&& other) noexcept
+    SocketStream& SocketStream::operator=(SocketStream&& other) noexcept
     {
         if (this != &other)
         {
@@ -112,32 +112,32 @@ namespace other::net::sockets
     }
 
     // Деструктор: закрывает внутренний сокет и очищает буфер предчтения (RAII).
-    StreamSocket::~StreamSocket() noexcept
+    SocketStream::~SocketStream() noexcept
     {
         Dispose();
     }
 
-    bool StreamSocket::IsGood() const noexcept   { return _good; }
-    StreamSocket::operator bool() const noexcept { return _good; }
-	int StreamSocket::LastError() const noexcept { return _lastError; }
-	void StreamSocket::ClearError() noexcept     { _good = true; _lastError = 0; }
-    int StreamSocket::GetWriteTimeout() const noexcept      { return _socket.IsCreated() ? _socket.GetSendTimeout() : -1; }
-    int StreamSocket::SetWriteTimeout(int timeout) noexcept { return _socket.IsCreated() ? _socket.SetSendTimeout(timeout) : -1; }
-    int StreamSocket::GetReadTimeout() const noexcept       { return _socket.IsCreated() ? _socket.GetRecvTimeout() : -1; }
-    int StreamSocket::SetReadTimeout(int timeout) noexcept  { return _socket.IsCreated() ? _socket.SetRecvTimeout(timeout) : -1; }
+    bool SocketStream::IsGood() const noexcept   { return _good; }
+    SocketStream::operator bool() const noexcept { return _good; }
+	int SocketStream::LastError() const noexcept { return _lastError; }
+	void SocketStream::ClearError() noexcept     { _good = true; _lastError = 0; }
+    int SocketStream::GetWriteTimeout() const noexcept      { return _socket.IsCreated() ? _socket.GetSendTimeout() : -1; }
+    int SocketStream::SetWriteTimeout(int timeout) noexcept { return _socket.IsCreated() ? _socket.SetSendTimeout(timeout) : -1; }
+    int SocketStream::GetReadTimeout() const noexcept       { return _socket.IsCreated() ? _socket.GetRecvTimeout() : -1; }
+    int SocketStream::SetReadTimeout(int timeout) noexcept  { return _socket.IsCreated() ? _socket.SetRecvTimeout(timeout) : -1; }
 
     // Сетевой поток поддерживает таймауты, но не поддерживает произвольную перемотку (Seek).
-    bool StreamSocket::CanTimeout() const noexcept { return true; }
-    bool StreamSocket::CanSeek()    const noexcept { return false; }
+    bool SocketStream::CanTimeout() const noexcept { return true; }
+    bool SocketStream::CanSeek()    const noexcept { return false; }
 
     // Запись возможна, только пока сам сокет открыт и TCP-соединение активно (без учёта _readBuf).
-    bool StreamSocket::CanWrite() const noexcept
+    bool SocketStream::CanWrite() const noexcept
     {
         return _socket.IsCreated() && _socket.IsConnected();
     }
 
     // Чтение возможно, если в локальном _readBuf остались байты ИЛИ сокет открыт и подключён.
-    bool StreamSocket::CanRead() const noexcept
+    bool SocketStream::CanRead() const noexcept
     {
         if (BufferedBytes() > 0)
             return true;
@@ -146,11 +146,11 @@ namespace other::net::sockets
     }
 
     // Прямой доступ к внутреннему объекту Socket.
-    Socket& StreamSocket::SockInternal() noexcept             { return _socket; }
-    const Socket& StreamSocket::SockInternal() const noexcept { return _socket; }
+    Socket& SocketStream::SockInternal() noexcept             { return _socket; }
+    const Socket& SocketStream::SockInternal() const noexcept { return _socket; }
 
     // Отправляет до size байт за один системный вызов send() (с повтором при EINTR).
-    int StreamSocket::Write(const char* buffer, int size)
+    int SocketStream::Write(const char* buffer, int size)
     {
         if (_socket.IsClosed())
         {
@@ -180,7 +180,7 @@ namespace other::net::sockets
     }
 
     // Отправляет вектор байтов (с проверкой непустоты и предела INT_MAX).
-    int StreamSocket::Write(const std::vector<char>& data)
+    int SocketStream::Write(const std::vector<char>& data)
     {
         if (data.empty() || data.size() > static_cast<size_t>(std::numeric_limits<int>::max()))
         {
@@ -192,7 +192,7 @@ namespace other::net::sockets
     }
 
     // Отправляет строку std::string без завершающего нулевого символа '\0'.
-    int StreamSocket::WriteString(const std::string& text)
+    int SocketStream::WriteString(const std::string& text)
     {
         if (text.empty() || text.size() > static_cast<size_t>(std::numeric_limits<int>::max()))
         {
@@ -204,7 +204,7 @@ namespace other::net::sockets
     }
 
     // Гарантированно отправляет все size байт в цикле (защита от частичной отправки в TCP).
-    bool StreamSocket::WriteAll(const char* buffer, int size)
+    bool SocketStream::WriteAll(const char* buffer, int size)
     {
         if (_socket.IsClosed())
         {
@@ -227,7 +227,7 @@ namespace other::net::sockets
     }
 
     // Отправляет ByteBuffer как бинарный пакет: 4 байта длины (Big-Endian) + полезная нагрузка.
-    bool StreamSocket::WritePacket(const ByteBuffer& buffer)
+    bool SocketStream::WritePacket(const ByteBuffer& buffer)
     {
         if (_socket.IsClosed())
         {
@@ -257,7 +257,7 @@ namespace other::net::sockets
     }
 
     // Принимает бинарный пакет в ByteBuffer с ограничением maxPacketSize (защита от DoS).
-    bool StreamSocket::ReadPacket(ByteBuffer& buffer, uint32_t maxPacketSize)
+    bool SocketStream::ReadPacket(ByteBuffer& buffer, uint32_t maxPacketSize)
     {
         buffer.Clear();
 
@@ -298,7 +298,7 @@ namespace other::net::sockets
     }
 
     // Читает до size байт: сначала отдаёт данные из _readBuf (если есть), иначе читает напрямую из сокета.
-    int StreamSocket::Read(char* buffer, int size)
+    int SocketStream::Read(char* buffer, int size)
     {
         if (buffer == nullptr || size <= 0)
         {
@@ -336,7 +336,7 @@ namespace other::net::sockets
     }
 
     // Гарантированно вычитывает ровно size байт: сначала из _readBuf, затем остаток из сокета в цикле.
-    bool StreamSocket::ReadExactly(char* buffer, int size)
+    bool SocketStream::ReadExactly(char* buffer, int size)
     {
         if (buffer == nullptr || size <= 0)
         {
@@ -386,7 +386,7 @@ namespace other::net::sockets
     }
 
     // Гарантированно вычитывает ровно size байт и возвращает их в векторе.
-    std::vector<char> StreamSocket::ReadBytes(int size)
+    std::vector<char> SocketStream::ReadBytes(int size)
     {
         if (size <= 0)
         {
@@ -402,7 +402,7 @@ namespace other::net::sockets
     }
 
     // Гарантированно вычитывает ровно size байт и возвращает их как std::string (без лишнего копирования).
-    std::string StreamSocket::ReadString(int size)
+    std::string SocketStream::ReadString(int size)
     {
         if (size <= 0)
         {
@@ -419,7 +419,7 @@ namespace other::net::sockets
 
     // Буферизованно читает строку до символа delimiter (обычно '\n'), учитывая все принятые байты в maxLength
     // и отбрасывая только один завершающий '\r' непосредственно перед '\n'.
-    std::string StreamSocket::ReadLine(char delimiter, size_t maxLength)
+    std::string SocketStream::ReadLine(char delimiter, size_t maxLength)
     {
         if (_socket.IsClosed() && BufferedBytes() == 0)
         {
@@ -473,7 +473,7 @@ namespace other::net::sockets
     }
 
     // Буферизованно читает поток до появления многосимвольного разделителя delimiter (например "\r\n\r\n").
-    std::string StreamSocket::ReadUntil(const std::string& delimiter, size_t maxLength)
+    std::string SocketStream::ReadUntil(const std::string& delimiter, size_t maxLength)
     {
         if (delimiter.empty())
         {
@@ -523,7 +523,7 @@ namespace other::net::sockets
     }
 
     // Возвращает общее число байтов, готовых к немедленному чтению (в _readBuf + в буфере ядра ОС).
-    int StreamSocket::Available() const
+    int SocketStream::Available() const
     {
         constexpr size_t maxInt = static_cast<size_t>(std::numeric_limits<int>::max());
         const size_t buffered   = BufferedBytes();
@@ -541,24 +541,24 @@ namespace other::net::sockets
     }
 
     // Заглушка совместимости с потоками (локального буфера записи нет).
-    void StreamSocket::Flush() noexcept { }
+    void SocketStream::Flush() noexcept { }
 
     // Закрывает внутреннее соединение и очищает локальный буфер предчтения _readBuf.
-    bool StreamSocket::Close(int timeout) noexcept
+    bool SocketStream::Close(int timeout) noexcept
     {
         _readBuf.Clear();
         return _socket.Close(timeout);
     }
 
     // Полностью освобождает внутренний сокет и очищает локальный буфер предчтения _readBuf.
-    bool StreamSocket::Dispose() noexcept
+    bool SocketStream::Dispose() noexcept
     {
         _readBuf.Clear();
         return _socket.Dispose();
     }
 
     // Ожидает появления данных для чтения не дольше timeoutMs миллисекунд.
-    bool StreamSocket::WaitForData(int timeoutMs) const noexcept
+    bool SocketStream::WaitForData(int timeoutMs) const noexcept
     {
         if (BufferedBytes() > 0)
             return true;
@@ -570,7 +570,7 @@ namespace other::net::sockets
     }
 
     // Форматирует строку в стиле printf в классической C-локали ('.' для чисел) и гарантированно отправляет её через WriteAll().
-    int StreamSocket::WriteFormat(const char* format, ...)
+    int SocketStream::WriteFormat(const char* format, ...)
     {
         if (_socket.IsClosed())
         {
@@ -679,7 +679,7 @@ namespace other::net::sockets
     ///////////////////////////////////////////////////////////////////////
     ///            ПОТОКОВЫЕ ОПЕРАТОРЫ ЗАПИСИ (<<)                      ///
     ///////////////////////////////////////////////////////////////////////
-    StreamSocket& StreamSocket::operator<<(const std::string& text)
+    SocketStream& SocketStream::operator<<(const std::string& text)
     {
         if (!_good || text.empty())
             return *this;
@@ -694,7 +694,7 @@ namespace other::net::sockets
         return *this;
     }
 
-    StreamSocket& StreamSocket::operator<<(const char* text)
+    SocketStream& SocketStream::operator<<(const char* text)
     {
         if (!_good)
             return *this;
@@ -719,7 +719,7 @@ namespace other::net::sockets
         return *this;
     }
 
-    StreamSocket& StreamSocket::operator<<(bool value)
+    SocketStream& SocketStream::operator<<(bool value)
     {
         if (!_good)
             return *this;
@@ -729,7 +729,7 @@ namespace other::net::sockets
         return *this;
     }
 
-    StreamSocket& StreamSocket::operator<<(char value)
+    SocketStream& SocketStream::operator<<(char value)
     {
         if (!_good)
             return *this;
@@ -738,18 +738,18 @@ namespace other::net::sockets
         return *this;
     }
 
-    StreamSocket& StreamSocket::operator<<(int8_t value)   { if (!_good) return *this; return (*this << (std::to_string(static_cast<int>(value)) + "\n")); }
-    StreamSocket& StreamSocket::operator<<(int16_t value)  { if (!_good) return *this; return (*this << (std::to_string(value) + "\n")); }
-    StreamSocket& StreamSocket::operator<<(int32_t value)  { if (!_good) return *this; return (*this << (std::to_string(value) + "\n")); }
-    StreamSocket& StreamSocket::operator<<(int64_t value)  { if (!_good) return *this; return (*this << (std::to_string(value) + "\n")); }
-    StreamSocket& StreamSocket::operator<<(uint8_t value)  { if (!_good) return *this; return (*this << (std::to_string(static_cast<unsigned int>(value)) + "\n")); }
-    StreamSocket& StreamSocket::operator<<(uint16_t value) { if (!_good) return *this; return (*this << (std::to_string(value) + "\n")); }
-    StreamSocket& StreamSocket::operator<<(uint32_t value) { if (!_good) return *this; return (*this << (std::to_string(value) + "\n")); }
-    StreamSocket& StreamSocket::operator<<(uint64_t value) { if (!_good) return *this; return (*this << (std::to_string(value) + "\n")); }
-    StreamSocket& StreamSocket::operator<<(float value)    { if (!_good) return *this; return (*this << hpp::FormatFloatLine(value, 9)); }
-    StreamSocket& StreamSocket::operator<<(double value)   { if (!_good) return *this; return (*this << hpp::FormatFloatLine(value, 17)); }
+    SocketStream& SocketStream::operator<<(int8_t value)   { if (!_good) return *this; return (*this << (std::to_string(static_cast<int>(value)) + "\n")); }
+    SocketStream& SocketStream::operator<<(int16_t value)  { if (!_good) return *this; return (*this << (std::to_string(value) + "\n")); }
+    SocketStream& SocketStream::operator<<(int32_t value)  { if (!_good) return *this; return (*this << (std::to_string(value) + "\n")); }
+    SocketStream& SocketStream::operator<<(int64_t value)  { if (!_good) return *this; return (*this << (std::to_string(value) + "\n")); }
+    SocketStream& SocketStream::operator<<(uint8_t value)  { if (!_good) return *this; return (*this << (std::to_string(static_cast<unsigned int>(value)) + "\n")); }
+    SocketStream& SocketStream::operator<<(uint16_t value) { if (!_good) return *this; return (*this << (std::to_string(value) + "\n")); }
+    SocketStream& SocketStream::operator<<(uint32_t value) { if (!_good) return *this; return (*this << (std::to_string(value) + "\n")); }
+    SocketStream& SocketStream::operator<<(uint64_t value) { if (!_good) return *this; return (*this << (std::to_string(value) + "\n")); }
+    SocketStream& SocketStream::operator<<(float value)    { if (!_good) return *this; return (*this << hpp::FormatFloatLine(value, 9)); }
+    SocketStream& SocketStream::operator<<(double value)   { if (!_good) return *this; return (*this << hpp::FormatFloatLine(value, 17)); }
 
-    StreamSocket& StreamSocket::operator<<(const ByteBuffer& buffer)
+    SocketStream& SocketStream::operator<<(const ByteBuffer& buffer)
     {
         if (!_good)
             return *this;
@@ -762,7 +762,7 @@ namespace other::net::sockets
     ///////////////////////////////////////////////////////////////////////
     ///            ПОТОКОВЫЕ ОПЕРАТОРЫ ЧТЕНИЯ (>>)                      ///
     ///////////////////////////////////////////////////////////////////////
-    StreamSocket& StreamSocket::operator>>(std::string& text)
+    SocketStream& SocketStream::operator>>(std::string& text)
     {
         if (!_good)
             return *this;
@@ -771,7 +771,7 @@ namespace other::net::sockets
         return *this;
     }
 
-    StreamSocket& StreamSocket::operator>>(bool& value)
+    SocketStream& SocketStream::operator>>(bool& value)
     {
         if (!_good)
             return *this;
@@ -794,7 +794,7 @@ namespace other::net::sockets
         return *this;
     }
 
-    StreamSocket& StreamSocket::operator>>(char& value)
+    SocketStream& SocketStream::operator>>(char& value)
     {
         if (!_good)
             return *this;
@@ -814,7 +814,7 @@ namespace other::net::sockets
         return *this;
     }
 
-    StreamSocket& StreamSocket::operator>>(int8_t& value)
+    SocketStream& SocketStream::operator>>(int8_t& value)
     {
         if (!_good) 
             return *this;
@@ -833,7 +833,7 @@ namespace other::net::sockets
         return *this;
     }
 
-    StreamSocket& StreamSocket::operator>>(int16_t& value)
+    SocketStream& SocketStream::operator>>(int16_t& value)
     {
         if (!_good) 
             return *this;
@@ -852,7 +852,7 @@ namespace other::net::sockets
         return *this;
     }
 
-    StreamSocket& StreamSocket::operator>>(int32_t& value)
+    SocketStream& SocketStream::operator>>(int32_t& value)
     {
         if (!_good) 
             return *this;
@@ -871,7 +871,7 @@ namespace other::net::sockets
         return *this;
     }
 
-    StreamSocket& StreamSocket::operator>>(int64_t& value)
+    SocketStream& SocketStream::operator>>(int64_t& value)
     {
         if (!_good) 
             return *this;
@@ -890,7 +890,7 @@ namespace other::net::sockets
         return *this;
     }
 
-    StreamSocket& StreamSocket::operator>>(uint8_t& value)
+    SocketStream& SocketStream::operator>>(uint8_t& value)
     {
         if (!_good) return *this;
         std::string line = ReadLine('\n');
@@ -899,7 +899,7 @@ namespace other::net::sockets
         return *this;
     }
 
-    StreamSocket& StreamSocket::operator>>(uint16_t& value)
+    SocketStream& SocketStream::operator>>(uint16_t& value)
     {
         if (!_good) 
             return *this;
@@ -918,7 +918,7 @@ namespace other::net::sockets
         return *this;
     }
 
-    StreamSocket& StreamSocket::operator>>(uint32_t& value)
+    SocketStream& SocketStream::operator>>(uint32_t& value)
     {
         if (!_good) 
             return *this;
@@ -937,7 +937,7 @@ namespace other::net::sockets
         return *this;
     }
 
-    StreamSocket& StreamSocket::operator>>(uint64_t& value)
+    SocketStream& SocketStream::operator>>(uint64_t& value)
     {
         if (!_good) 
             return *this;
@@ -956,7 +956,7 @@ namespace other::net::sockets
         return *this;
     }
 
-    StreamSocket& StreamSocket::operator>>(float& value)
+    SocketStream& SocketStream::operator>>(float& value)
     {
         if (!_good) 
             return *this;
@@ -975,7 +975,7 @@ namespace other::net::sockets
         return *this;
     }
 
-    StreamSocket& StreamSocket::operator>>(double& value)
+    SocketStream& SocketStream::operator>>(double& value)
     {
         if (!_good) 
 			return *this;
@@ -994,7 +994,7 @@ namespace other::net::sockets
         return *this;
     }
 
-    StreamSocket& StreamSocket::operator>>(ByteBuffer& buffer)
+    SocketStream& SocketStream::operator>>(ByteBuffer& buffer)
     {
         if (!_good)
             return *this;

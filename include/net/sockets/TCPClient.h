@@ -3,7 +3,7 @@
 
 
 #include "Socket.h"
-#include "StreamSocket.h"
+#include "SocketStream.h"
 #include "ByteBuffer.h"
 
 
@@ -18,7 +18,7 @@ namespace other::net::sockets
         int    connectTimeoutMs = 5000;                                 ///< Таймаут подключения по умолчанию в миллисекундах (`< 0` = без лимита).
         int    recvTimeoutMs    = -1;                                   ///< Таймаут приёма (`SO_RCVTIMEO`) в миллисекундах (`-1` = бесконечно).
         int    sendTimeoutMs    = -1;                                   ///< Таймаут отправки (`SO_SNDTIMEO`) в миллисекундах (`-1` = бесконечно).
-        size_t maxPacketSize    = StreamSocket::DefaultMaxPacketSize;   ///< Лимит размера одного пакета `ByteBuffer` (64 МБ, защита от DoS).
+        size_t maxPacketSize    = SocketStream::DefaultMaxPacketSize;   ///< Лимит размера одного пакета `ByteBuffer` (64 МБ, защита от DoS).
         bool   dualStack        = true;                                 ///< Для `AF_INET6` включать Dual-Stack (`IPV6_V6ONLY = 0`, поддержка IPv4 и IPv6).
         bool   noDelay          = true;                                 ///< Включать `TCP_NODELAY` (отключение алгоритма Нейгла для низкой задержки).
         bool   keepAlive        = false;                                ///< Включать `SO_KEEPALIVE` на клиентском сокете.
@@ -29,7 +29,7 @@ namespace other::net::sockets
      * @brief Кроссплатформенный TCP-клиент.
      *
      * Инкапсулирует клиентский сокет `Socket`, поддерживает подключение с таймаутом,
-     * повторное подключение по сохранённому адресу (`Reconnect`), работу через `StreamSocket`
+     * повторное подключение по сохранённому адресу (`Reconnect`), работу через `SocketStream`
      * и бинарный пакетный обмен (`SendPacket` / `ReadPacket` через `ByteBuffer`).
      *
      * Политика владения и потокобезопасности:
@@ -232,7 +232,7 @@ namespace other::net::sockets
         /**
          * @brief Отправляет `ByteBuffer` как пакет с 4-байтным заголовком длины в Big-Endian.
          *
-         * Совместим с `StreamSocket::ReadPacket()` и `TCPServer::SendPacket()`.
+         * Совместим с `SocketStream::ReadPacket()` и `TCPServer::SendPacket()`.
          * @param [in] packet Пакет для отправки (допускается пустой буфер — отправится 4-байтный ноль).
          * @return `true` при успехе; `false` при ошибке или размере `> INT_MAX` (`SOCK_EMSGSIZE`).
          * @note Исключения не выбрасывает.
@@ -346,14 +346,14 @@ namespace other::net::sockets
          */
         other::time::DateTime Uptime() const noexcept { return _socket.SockUptime(); }
         /**
-         * @brief Создаёт потоковую обёртку `StreamSocket`, забирая владение внутренним `Socket` через `std::move`.
+         * @brief Создаёт потоковую обёртку `SocketStream`, забирая владение внутренним `Socket` через `std::move`.
          *
          * После вызова `SockStream()` внутренний `Socket` клиента становится закрытым (`Connected() == false`),
-         * а весь дальнейший ввод-вывод выполняется через возвращённый `StreamSocket`.
-         * @return Объект `StreamSocket`, владеющий сокетом клиента.
+         * а весь дальнейший ввод-вывод выполняется через возвращённый `SocketStream`.
+         * @return Объект `SocketStream`, владеющий сокетом клиента.
          * @note Гарантированно не выбрасывает исключений (`noexcept`).
          */
-        StreamSocket SockStream() noexcept;
+        SocketStream SockStream() noexcept;
         /**
          * @brief Возвращает изменяемую ссылку на внутренний `Socket`.
          * @return Ссылка на внутренний `Socket`.

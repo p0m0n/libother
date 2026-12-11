@@ -9,21 +9,21 @@
  *    негативные сценарии (`Stop` на остановленном сервере, `PollOnce` без запуска).
  * 2. Move-конструктор и move-присваивание запущенного сервера с сохранением активных клиентов.
  * 3. Ручной режим слушателя: `Pending()`, `Accept(ip, port)`, `AcceptSocket()`, `AcceptStream()`
- *    и потоковый обмен через `StreamSocket`.
+ *    и потоковый обмен через `SocketStream`.
  * 4. Событийный режим (`PollOnce` / `SocketSelector`): `OnClientConnected`, `OnClientData`,
  *    `GetClientSocket()`, `GetClientInfo()` (`connectedAt`, `uptime`, счётчики), `OnClientDisconnected`.
  * 5. Отправка и рассылка: адресный `Send(id, ...)` и `Broadcast(..., excludeClientId)`.
  * 6. Пакетный фрейминг `SendPacket` / `BroadcastPacket` (`ByteBuffer` с 4-байтным Big-Endian
- *    заголовком) в связке с `StreamSocket::ReadPacket()`.
+ *    заголовком) в связке с `SocketStream::ReadPacket()`.
  * 7. Защита и управление клиентами: лимит `maxClients` (`totalRejected`), `DisconnectClient()`,
  *    `DisconnectAll()`, а также фоновый запуск `Run()` с потокобезопасной остановкой `RequestStop()`.
  * 8. Мини-нагрузка: многоклиентский эхо-обмен с проверкой целостности данных и статистики `ServerStats`.
  *
  * Сборка (пример):
- * - Linux:   `g++ -std=c++20 -O2 -pthread TestTCPServer.cpp TCPServer.cpp StreamSocket.cpp SocketSelector.cpp ByteBuffer.cpp Socket.cpp DateTime.cpp Utils.cpp -o TestTCPServer`
- * - Windows: `cl /std:c++20 /EHsc /O2 TestTCPServer.cpp TCPServer.cpp StreamSocket.cpp SocketSelector.cpp ByteBuffer.cpp Socket.cpp DateTime.cpp Utils.cpp`
+ * - Linux:   `g++ -std=c++20 -O2 -pthread TestTCPServer.cpp TCPServer.cpp SocketStream.cpp SocketSelector.cpp ByteBuffer.cpp Socket.cpp DateTime.cpp Utils.cpp -o TestTCPServer`
+ * - Windows: `cl /std:c++20 /EHsc /O2 TestTCPServer.cpp TCPServer.cpp SocketStream.cpp SocketSelector.cpp ByteBuffer.cpp Socket.cpp DateTime.cpp Utils.cpp`
  *
- * @see TCPServer.h, SocketSelector.h, StreamSocket.h, ByteBuffer.h, Socket.h
+ * @see TCPServer.h, SocketSelector.h, SocketStream.h, ByteBuffer.h, Socket.h
  */
 
 #include "TCPServer.h"
@@ -257,12 +257,12 @@ namespace
     // =========================================================================
 
     /**
-     * @brief Проверяет ручной режим работы (`Pending`, `Accept(ip, port)`, `AcceptStream` + `StreamSocket`).
+     * @brief Проверяет ручной режим работы (`Pending`, `Accept(ip, port)`, `AcceptStream` + `SocketStream`).
      * @param [in,out] tr Регистратор проверок.
      */
     void TestManualAcceptAndStream(TestRunner& tr)
     {
-        tr.BeginSuite("3. Ручной режим слушателя (Pending, Accept, AcceptStream + StreamSocket)");
+        tr.BeginSuite("3. Ручной режим слушателя (Pending, Accept, AcceptStream + SocketStream)");
 
         TCPServer srv(AF_INET, "127.0.0.1", 0);
         const int port = srv.LocalPort();
@@ -278,15 +278,15 @@ namespace
         tr.Check(ConnectLocalClient(port, rawClient), "Клиент подключился к серверу");
         tr.Check(srv.Pending(500), "Pending(500) обнаружил входящее подключение");
 
-        StreamSocket serverStream = srv.AcceptStream();
+        SocketStream serverStream = srv.AcceptStream();
         if (!tr.Check(serverStream.SockInternal().IsCreated() && serverStream.IsGood(),
-                      "AcceptStream() вернул валидный StreamSocket"))
+                      "AcceptStream() вернул валидный SocketStream"))
         {
             tr.EndSuite();
             return;
         }
 
-        StreamSocket clientStream(std::move(rawClient));
+        SocketStream clientStream(std::move(rawClient));
         clientStream << "HELLO_STREAM\n" << int32_t(12345);
         tr.Check(clientStream.IsGood(), "clientStream отправил строку и число");
 
@@ -472,17 +472,17 @@ namespace
     }
 
     // =========================================================================
-    // ТЕСТ 6: SENDPACKET / BROADCASTPACKET + STREAMSOCKET::READPACKET
+    // ТЕСТ 6: SENDPACKET / BROADCASTPACKET + SocketStream::READPACKET
     // =========================================================================
 
     /**
      * @brief Проверяет отправку пакетов `ByteBuffer` через `SendPacket` и `BroadcastPacket`
-     *        с приёмом на клиентской стороне через `StreamSocket::ReadPacket()`.
+     *        с приёмом на клиентской стороне через `SocketStream::ReadPacket()`.
      * @param [in,out] tr Регистратор проверок.
      */
     void TestPacketFramingWithStreamSocket(TestRunner& tr)
     {
-        tr.BeginSuite("6. Пакетный фрейминг SendPacket / BroadcastPacket + StreamSocket::ReadPacket()");
+        tr.BeginSuite("6. Пакетный фрейминг SendPacket / BroadcastPacket + SocketStream::ReadPacket()");
 
         TCPServer srv(AF_INET, "127.0.0.1", 0);
         const int port = srv.LocalPort();
@@ -505,7 +505,7 @@ namespace
         }
 
         rawClient.SetRecvTimeout(2000);
-        StreamSocket clientStream(std::move(rawClient));
+        SocketStream clientStream(std::move(rawClient));
 
         ByteBuffer pkt(128, ByteOrder::BigEndian);
         pkt << uint16_t(0x1234U) << int32_t(-987654) << std::string("SERVER_PACKET");
@@ -516,7 +516,7 @@ namespace
         ByteBuffer rx1(0, ByteOrder::BigEndian);
         ByteBuffer rx2(0, ByteOrder::BigEndian);
         tr.Check(clientStream.ReadPacket(rx1) && clientStream.ReadPacket(rx2),
-                 "StreamSocket::ReadPacket() принял оба пакета без рассинхронизации границ");
+                 "SocketStream::ReadPacket() принял оба пакета без рассинхронизации границ");
 
         uint16_t code = 0;
         int32_t  val  = 0;
@@ -771,18 +771,18 @@ int main()
 [SUITE OK]     2. Move - семантика активного TCPServer
 
 ========================================================================
-[TEST] 3. Ручной режим слушателя(Pending, Accept, AcceptStream + StreamSocket)
+[TEST] 3. Ручной режим слушателя(Pending, Accept, AcceptStream + SocketStream)
 ========================================================================
 [PASS] Сервер запущен на порту 27234
 [PASS] Pending(0) возвращает false при пустой очереди подключений
 [PASS] Клиент подключился к серверу
 [PASS] Pending(500) обнаружил входящее подключение
-[PASS] AcceptStream() вернул валидный StreamSocket
+[PASS] AcceptStream() вернул валидный SocketStream
 [PASS] clientStream отправил строку и число
 [PASS] serverStream принял line = 'HELLO_STREAM', num = 12345
 [PASS] Второй клиент подключился
 [PASS] Accept(ip, port) вернул клиента 127.0.0.1:27236
-[SUITE OK]     3. Ручной режим слушателя(Pending, Accept, AcceptStream + StreamSocket)
+[SUITE OK]     3. Ручной режим слушателя(Pending, Accept, AcceptStream + SocketStream)
 
 ========================================================================
 [TEST] 4. Event Loop(PollOnce), GetClientSocket(), GetClientInfo() и отключение
@@ -813,16 +813,16 @@ int main()
 [SUITE OK]     5. Адресный Send() и широковещательный Broadcast() (с excludeClientId)
 
 ========================================================================
-[TEST] 6. Пакетный фрейминг SendPacket / BroadcastPacket + StreamSocket::ReadPacket()
+[TEST] 6. Пакетный фрейминг SendPacket / BroadcastPacket + SocketStream::ReadPacket()
 ========================================================================
 [PASS] Сервер запущен на порту 27243
 [PASS] Клиент подключился
 [PASS] Клиент зарегистрирован в сервере
 [PASS] SendPacket() отправил пакет клиенту
 [PASS] BroadcastPacket() отправил копию пакета клиенту
-[PASS] StreamSocket::ReadPacket() принял оба пакета без рассинхронизации границ
+[PASS] SocketStream::ReadPacket() принял оба пакета без рассинхронизации границ
 [PASS] Содержимое пакета совпало(code = 0x1234, val = -987654, label = 'SERVER_PACKET')
-[SUITE OK]     6. Пакетный фрейминг SendPacket / BroadcastPacket + StreamSocket::ReadPacket()
+[SUITE OK]     6. Пакетный фрейминг SendPacket / BroadcastPacket + SocketStream::ReadPacket()
 
 ========================================================================
 [TEST] 7. Лимит maxClients, DisconnectClient() и Run() + RequestStop()

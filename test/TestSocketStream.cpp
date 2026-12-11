@@ -1,4 +1,4 @@
-﻿#include "StreamSocket.h"
+﻿#include "SocketStream.h"
 
 #include <chrono>
 #include <cmath>
@@ -107,7 +107,7 @@ namespace
         int PrintSummary() const
         {
             std::cout << "\n########################################################################\n"
-                << "  ИТОГОВЫЙ ОТЧЁТ ТЕСТИРОВАНИЯ StreamSocket\n"
+                << "  ИТОГОВЫЙ ОТЧЁТ ТЕСТИРОВАНИЯ SocketStream\n"
                 << "  Сценариев OK:    " << _suitesPassed << '\n'
                 << "  Сценариев FAIL:  " << _suitesFailed << '\n'
                 << "  Проверок PASS:   " << _totalPassed << '\n'
@@ -120,7 +120,7 @@ namespace
 
     /**
      * @struct StreamPair
-     * @brief Вспомогательная связка из двух подключённых друг к другу локальных `StreamSocket` (`client` <-> `server`).
+     * @brief Вспомогательная связка из двух подключённых друг к другу локальных `SocketStream` (`client` <-> `server`).
      *
      * Инкапсулирует слушающий сокет и оба конца TCP-соединения на `127.0.0.1` с разумными таймаутами,
      * чтобы ни один тест не мог зависнуть навечно при сбое.
@@ -128,8 +128,8 @@ namespace
     struct StreamPair
     {
         Socket       listenSock; ///< Временный слушающий сокет на `127.0.0.1`.
-        StreamSocket client;     ///< Клиентский потоковый сокет.
-        StreamSocket server;     ///< Серверный потоковый сокет (результат `Accept()`).
+        SocketStream client;     ///< Клиентский потоковый сокет.
+        SocketStream server;     ///< Серверный потоковый сокет (результат `Accept()`).
         bool         ok = false; ///< Флаг успешного создания соединённой пары.
 
         /**
@@ -165,8 +165,8 @@ namespace
             rawClient.SetNoDelay(true);
             rawServer.SetNoDelay(true);
 
-            client = StreamSocket(std::move(rawClient));
-            server = StreamSocket(std::move(rawServer));
+            client = SocketStream(std::move(rawClient));
+            server = SocketStream(std::move(rawServer));
 
             if (timeoutMs > 0)
             {
@@ -205,15 +205,15 @@ namespace
         // 1. Конструктор из lvalue Socket& обязан переместить владение и обнулить исходный Socket.
         Socket rawClient(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         tr.Check(rawClient.Connect("127.0.0.1", port), "rawClient подключился к серверу");
-        StreamSocket clientStream(rawClient);
-        tr.Check(rawClient.IsClosed(), "После StreamSocket(Socket&) исходный rawClient стал закрытым");
+        SocketStream clientStream(rawClient);
+        tr.Check(rawClient.IsClosed(), "После SocketStream(Socket&) исходный rawClient стал закрытым");
         tr.Check(clientStream.IsGood() && static_cast<bool>(clientStream) && clientStream.LastError() == 0,
             "clientStream создан в исправном состоянии (IsGood() == true, LastError() == 0)");
 
         // 2. Конструктор из rvalue Socket&& (прямо из Accept()).
-        StreamSocket serverStream(listenSock.Accept());
+        SocketStream serverStream(listenSock.Accept());
         tr.Check(serverStream.IsGood() && serverStream.SockInternal().IsCreated(),
-            "StreamSocket(listenSock.Accept()) успешно принял владение сокетом");
+            "SocketStream(listenSock.Accept()) успешно принял владение сокетом");
 
         // 3. Базовые свойства потока.
         tr.Check(clientStream.CanTimeout(), "CanTimeout() == true");
@@ -233,13 +233,13 @@ namespace
             "Сброс таймаута чтения в -1 (бесконечно) работает корректно");
 
         // 5. Move-конструктор и move-присваивание.
-        StreamSocket movedCtor(std::move(clientStream));
+        SocketStream movedCtor(std::move(clientStream));
         tr.Check(!clientStream.IsGood() && clientStream.SockInternal().IsClosed(),
             "После move-конструктора исходный clientStream закрыт и !IsGood()");
         tr.Check(movedCtor.IsGood() && movedCtor.SockInternal().IsCreated(),
             "movedCtor валиден и владеет сокетом");
 
-        StreamSocket movedAssign(Socket{});
+        SocketStream movedAssign(Socket{});
         movedAssign = std::move(movedCtor);
         tr.Check(!movedCtor.IsGood() && movedCtor.SockInternal().IsClosed(),
             "После move-присваивания movedCtor обнулён");
@@ -262,7 +262,7 @@ namespace
         tr.BeginSuite("2. Сырые и гарантированные операции I/O (Write/Read/ReadExactly/ReadBytes/ReadString)");
 
         StreamPair pair;
-        if (!tr.Check(pair.ok, "Установлена пара StreamSocket"))
+        if (!tr.Check(pair.ok, "Установлена пара SocketStream"))
         {
             tr.EndSuite();
             return;
@@ -342,7 +342,7 @@ namespace
         tr.BeginSuite("3. ReadLine (LF/CRLF/смешанное чтение/DoS-лимит/EOF без '\\n')");
 
         StreamPair pair;
-        if (!tr.Check(pair.ok, "Установлена пара StreamSocket"))
+        if (!tr.Check(pair.ok, "Установлена пара SocketStream"))
         {
             tr.EndSuite();
             return;
@@ -420,7 +420,7 @@ namespace
         tr.BeginSuite("4. ReadUntil (HTTP \"\\r\\n\\r\\n\", защита maxLength, пустой разделитель, EOF)");
 
         StreamPair pair;
-        if (!tr.Check(pair.ok, "Установлена пара StreamSocket"))
+        if (!tr.Check(pair.ok, "Установлена пара SocketStream"))
         {
             tr.EndSuite();
             return;
@@ -483,7 +483,7 @@ namespace
         tr.BeginSuite("5. Бинарные пакеты ByteBuffer (WritePacket/ReadPacket, пустой, 256 КБ, DoS-лимит)");
 
         StreamPair pair;
-        if (!tr.Check(pair.ok, "Установлена пара StreamSocket"))
+        if (!tr.Check(pair.ok, "Установлена пара SocketStream"))
         {
             tr.EndSuite();
             return;
@@ -572,13 +572,13 @@ namespace
         tr.BeginSuite("6. Потоковые операторы << и >> (все типы и граничные значения)");
 
         StreamPair pair;
-        if (!tr.Check(pair.ok, "Установлена пара StreamSocket"))
+        if (!tr.Check(pair.ok, "Установлена пара SocketStream"))
         {
             tr.EndSuite();
             return;
         }
 
-        const std::string expStr = "Hello StreamSocket!";
+        const std::string expStr = "Hello SocketStream!";
         const bool        expBoolT = true;
         const bool        expBoolF = false;
         const char        expChar = 'Z';
@@ -651,7 +651,7 @@ namespace
         tr.BeginSuite("7. Негативные сценарии парсинга (пустая строка, хвост, переполнение, '-1' в uint, NaN/Inf)");
 
         StreamPair pair;
-        if (!tr.Check(pair.ok, "Установлена пара StreamSocket"))
+        if (!tr.Check(pair.ok, "Установлена пара SocketStream"))
         {
             tr.EndSuite();
             return;
@@ -756,7 +756,7 @@ namespace
         tr.BeginSuite("8. Форматированный ввод-вывод (WriteFormat / ReadFormat)");
 
         StreamPair pair;
-        if (!tr.Check(pair.ok, "Установлена пара StreamSocket"))
+        if (!tr.Check(pair.ok, "Установлена пара SocketStream"))
         {
             tr.EndSuite();
             return;
@@ -808,7 +808,7 @@ namespace
         tr.BeginSuite("9. Разделение CanRead() и CanWrite() при остатке в _readBuf после закрытия пиром");
 
         StreamPair pair;
-        if (!tr.Check(pair.ok, "Установлена пара StreamSocket"))
+        if (!tr.Check(pair.ok, "Установлена пара SocketStream"))
         {
             tr.EndSuite();
             return;
@@ -863,16 +863,16 @@ namespace
     // =========================================================================
 
     /**
-     * @brief Проверяет поведение `WaitForData(timeoutMs)` на тихом сокете и отказоустойчивость на закрытом `StreamSocket`.
+     * @brief Проверяет поведение `WaitForData(timeoutMs)` на тихом сокете и отказоустойчивость на закрытом `SocketStream`.
      * @param [in,out] tr Экземпляр `TestRunner` для логирования проверок.
      */
     void TestWaitForDataAndClosedStream(TestRunner& tr)
     {
-        tr.BeginSuite("10. Таймаут WaitForData() и операции на закрытом StreamSocket");
+        tr.BeginSuite("10. Таймаут WaitForData() и операции на закрытом SocketStream");
 
         // 1. WaitForData на тихом подключённом сокете -> false по таймауту, затем true при приходе данных.
         StreamPair pair;
-        if (!tr.Check(pair.ok, "Установлена пара StreamSocket"))
+        if (!tr.Check(pair.ok, "Установлена пара SocketStream"))
         {
             tr.EndSuite();
             return;
@@ -892,7 +892,7 @@ namespace
         tr.Check(ch == 'K' && pair.server.IsGood(), "Символ 'K' успешно прочитан через operator>>");
 
         // 2. Все операции на закрытом потоке обязаны безопасно возвращать ошибку SOCK_EBADF.
-        StreamSocket closedStream(Socket{});
+        SocketStream closedStream(Socket{});
         tr.Check(!closedStream.CanRead() && !closedStream.CanWrite(), "Закрытый поток: CanRead() == false, CanWrite() == false");
         tr.Check(closedStream.Available() == -1, "Закрытый поток: Available() == -1");
         tr.Check(!closedStream.WaitForData(10), "Закрытый поток: WaitForData(10) == false");
@@ -930,7 +930,7 @@ int main()
     setlocale(LC_ALL, "");
     TestRunner tr;
 
-    std::cout << "Запуск набора тестов StreamSocket...\n"
+    std::cout << "Запуск набора тестов SocketStream...\n"
         << "Платформа: "
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
         << "Windows (Winsock2)\n";

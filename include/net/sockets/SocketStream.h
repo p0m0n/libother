@@ -9,7 +9,7 @@
 namespace other::net::sockets
 {
     /**
-     * @class StreamSocket
+     * @class SocketStream
      * @brief Потоковая обёртка над классом `Socket` для работы с TCP-соединением как с потоком ввода-вывода.
      *
      * Возможности класса:
@@ -25,10 +25,10 @@ namespace other::net::sockets
      * в цепочке игнорируются до вызова `ClearError()`. Единственное возможное исключение — `std::bad_alloc`
      * в методах, выделяющих динамическую память (`std::string`, `std::vector`, `ByteBuffer`).
      */
-    class StreamSocket
+    class SocketStream
     {
     private:
-        Socket     _socket;    ///< Внутренний RAII-сокет, которым эксклюзивно владеет `StreamSocket`.
+        Socket     _socket;    ///< Внутренний RAII-сокет, которым эксклюзивно владеет `SocketStream`.
         ByteBuffer _readBuf;   ///< Локальный буфер предчтения (`ByteBuffer`) для ускорения построчного чтения.
         bool       _good;      ///< Флаг состояния потока (`true` = последняя операция успешна).
         int        _lastError; ///< Код последней сетевой/потоковой ошибки (`0`, если ошибок не было).
@@ -74,35 +74,35 @@ namespace other::net::sockets
          * @param [in,out] socket Подключённый объект `Socket` (после вызова исходный `socket` становится пустым).
          * @note Гарантированно не выбрасывает исключений (`noexcept`).
          */
-        explicit StreamSocket(Socket& socket) noexcept;
+        explicit SocketStream(Socket& socket) noexcept;
         /**
-         * @brief Создаёт потоковую обёртку из временного или явно перемещённого сокета (например, `StreamSocket(server.Accept())`).
+         * @brief Создаёт потоковую обёртку из временного или явно перемещённого сокета (например, `SocketStream(server.Accept())`).
          * @param [in,out] socket Временный объект `Socket`, владение которым передаётся внутрь потока.
          * @note Гарантированно не выбрасывает исключений (`noexcept`).
          */
-        explicit StreamSocket(Socket&& socket) noexcept;
+        explicit SocketStream(Socket&& socket) noexcept;
         /**
          * @brief Деструктор: закрывает соединение и очищает буфер предчтения через `Dispose()`.
          * @note Гарантированно не выбрасывает исключений (`noexcept`).
          */
-        ~StreamSocket() noexcept;
+        ~SocketStream() noexcept;
 
-        // Копирование запрещено: StreamSocket эксклюзивно владеет сокетом.
-        StreamSocket(const StreamSocket&) = delete;
-        StreamSocket& operator=(const StreamSocket&) = delete;
+        // Копирование запрещено: SocketStream эксклюзивно владеет сокетом.
+        SocketStream(const SocketStream&) = delete;
+        SocketStream& operator=(const SocketStream&) = delete;
         /**
          * @brief Конструктор перемещения: переносит внутренний сокет, буфер предчтения и состояние потока.
-         * @param [in,out] other Исходный `StreamSocket` (после перемещения становится закрытым с `_good = false`).
+         * @param [in,out] other Исходный `SocketStream` (после перемещения становится закрытым с `_good = false`).
          * @note Гарантированно не выбрасывает исключений (`noexcept`).
          */
-        StreamSocket(StreamSocket&& other) noexcept;
+        SocketStream(SocketStream&& other) noexcept;
         /**
          * @brief Оператор перемещающего присваивания: закрывает текущий поток и переносит состояние из `other`.
-         * @param [in,out] other Исходный `StreamSocket` (после перемещения обнуляется).
+         * @param [in,out] other Исходный `SocketStream` (после перемещения обнуляется).
          * @return Ссылка на текущий объект (`*this`).
          * @note Гарантированно не выбрасывает исключений (`noexcept`). Безопасен при самоприсваивании.
          */
-        StreamSocket& operator=(StreamSocket&& other) noexcept;
+        SocketStream& operator=(SocketStream&& other) noexcept;
 
 
 		///////////////////////////////////////////////////////////////////////
@@ -373,105 +373,105 @@ namespace other::net::sockets
          * @return Ссылка на текущий поток (`*this`) для цепочек `stream << a << b`.
          * @note При ошибке переводит поток в состояние ошибки (`IsGood() == false`). Исключения не выбрасывает.
          */
-        StreamSocket& operator<<(const std::string& text);
+        SocketStream& operator<<(const std::string& text);
         /**
          * @brief Гарантированно отправляет C-строку в поток (при `nullptr` выставляет `SOCK_EINVAL`; пустая `""` безопасна).
          * @param [in] text Указатель на нуль-терминированную строку.
          * @return Ссылка на текущий поток (`*this`).
          * @note Исключения не выбрасывает.
          */
-        StreamSocket& operator<<(const char* text);
+        SocketStream& operator<<(const char* text);
         /**
          * @brief Гарантированно отправляет логическое значение в текстовом виде (`"true\n"` или `"false\n"`).
          * @param [in] value Логическое значение.
          * @return Ссылка на текущий поток (`*this`).
          * @note Исключения не выбрасывает.
          */
-        StreamSocket& operator<<(bool value);
+        SocketStream& operator<<(bool value);
         /**
          * @brief Гарантированно отправляет ровно один символ (1 байт) без добавления `'\n'`.
          * @param [in] value Символ для отправки.
          * @return Ссылка на текущий поток (`*this`).
          * @note Исключения не выбрасывает.
          */
-        StreamSocket& operator<<(char value);
+        SocketStream& operator<<(char value);
         /**
          * @brief Гарантированно отправляет `int8_t` (`-128..127`) в текстовом виде с завершающим `'\n'`.
          * @param [in] value Знаковое 8-битное целое.
          * @return Ссылка на текущий поток (`*this`).
          * @throws std::bad_alloc При нехватке памяти для форматирования числа.
          */
-        StreamSocket& operator<<(int8_t value);
+        SocketStream& operator<<(int8_t value);
         /**
          * @brief Гарантированно отправляет `int16_t` в текстовом виде с завершающим `'\n'`.
          * @param [in] value Знаковое 16-битное целое.
          * @return Ссылка на текущий поток (`*this`).
          * @throws std::bad_alloc При нехватке памяти для форматирования числа.
          */
-        StreamSocket& operator<<(int16_t value);
+        SocketStream& operator<<(int16_t value);
         /**
          * @brief Гарантированно отправляет `int32_t` в текстовом виде с завершающим `'\n'`.
          * @param [in] value Знаковое 32-битное целое.
          * @return Ссылка на текущий поток (`*this`).
          * @throws std::bad_alloc При нехватке памяти для форматирования числа.
          */
-        StreamSocket& operator<<(int32_t value);
+        SocketStream& operator<<(int32_t value);
         /**
          * @brief Гарантированно отправляет `int64_t` в текстовом виде с завершающим `'\n'`.
          * @param [in] value Знаковое 64-битное целое.
          * @return Ссылка на текущий поток (`*this`).
          * @throws std::bad_alloc При нехватке памяти для форматирования числа.
          */
-        StreamSocket& operator<<(int64_t value);
+        SocketStream& operator<<(int64_t value);
         /**
          * @brief Гарантированно отправляет `uint8_t` (`0..255`) в текстовом виде с завершающим `'\n'`.
          * @param [in] value Беззнаковое 8-битное целое.
          * @return Ссылка на текущий поток (`*this`).
          * @throws std::bad_alloc При нехватке памяти для форматирования числа.
          */
-        StreamSocket& operator<<(uint8_t value);
+        SocketStream& operator<<(uint8_t value);
         /**
          * @brief Гарантированно отправляет `uint16_t` в текстовом виде с завершающим `'\n'`.
          * @param [in] value Беззнаковое 16-битное целое.
          * @return Ссылка на текущий поток (`*this`).
          * @throws std::bad_alloc При нехватке памяти для форматирования числа.
          */
-        StreamSocket& operator<<(uint16_t value);
+        SocketStream& operator<<(uint16_t value);
         /**
          * @brief Гарантированно отправляет `uint32_t` в текстовом виде с завершающим `'\n'`.
          * @param [in] value Беззнаковое 32-битное целое.
          * @return Ссылка на текущий поток (`*this`).
          * @throws std::bad_alloc При нехватке памяти для форматирования числа.
          */
-        StreamSocket& operator<<(uint32_t value);
+        SocketStream& operator<<(uint32_t value);
         /**
          * @brief Гарантированно отправляет `uint64_t` в текстовом виде с завершающим `'\n'`.
          * @param [in] value Беззнаковое 64-битное целое.
          * @return Ссылка на текущий поток (`*this`).
          * @throws std::bad_alloc При нехватке памяти для форматирования числа.
          */
-        StreamSocket& operator<<(uint64_t value);
+        SocketStream& operator<<(uint64_t value);
         /**
          * @brief Гарантированно отправляет `float` в классической локали с точностью 9 цифр и завершающим `'\n'`.
          * @param [in] value Число `float`.
          * @return Ссылка на текущий поток (`*this`).
          * @throws std::bad_alloc При нехватке памяти для форматирования числа.
          */
-        StreamSocket& operator<<(float value);
+        SocketStream& operator<<(float value);
         /**
          * @brief Гарантированно отправляет `double` в классической локали с точностью 17 цифр и завершающим `'\n'`.
          * @param [in] value Число `double`.
          * @return Ссылка на текущий поток (`*this`).
          * @throws std::bad_alloc При нехватке памяти для форматирования числа.
          */
-        StreamSocket& operator<<(double value);
+        SocketStream& operator<<(double value);
         /**
          * @brief Отправляет бинарный `ByteBuffer` с 4-байтным заголовком длины (эквивалент `WritePacket()`).
          * @param [in] buffer Бинарный буфер для отправки.
          * @return Ссылка на текущий поток (`*this`).
          * @note При ошибке переводит поток в состояние ошибки (`IsGood() == false`). Исключения не выбрасывает.
          */
-        StreamSocket& operator<<(const ByteBuffer& buffer);
+        SocketStream& operator<<(const ByteBuffer& buffer);
 
 
 		///////////////////////////////////////////////////////////////////////
@@ -483,98 +483,98 @@ namespace other::net::sockets
          * @return Ссылка на текущий поток (`*this`).
          * @throws std::bad_alloc При нехватке памяти для строки.
          */
-        StreamSocket& operator>>(std::string& text);
+        SocketStream& operator>>(std::string& text);
         /**
          * @brief Читает логическое значение (`"true"`/`"1"` или `"false"`/`"0"`).
          * @param [out] value Сюда записывается результат (при ошибке парсинга значение не изменяется, ставится `SOCK_EINVAL`).
          * @return Ссылка на текущий поток (`*this`).
          * @throws std::bad_alloc При нехватке памяти для чтения строки.
          */
-        StreamSocket& operator>>(bool& value);
+        SocketStream& operator>>(bool& value);
         /**
          * @brief Читает ровно 1 символ (1 байт) из потока.
          * @param [out] value Сюда записывается прочитанный символ (или `'\0'` при обрыве/ошибке).
          * @return Ссылка на текущий поток (`*this`).
          * @note Исключения не выбрасывает.
          */
-        StreamSocket& operator>>(char& value);
+        SocketStream& operator>>(char& value);
         /**
          * @brief Читает строку и строго парсит её как `int8_t` (`-128..127`, без мусора в конце).
          * @param [out] value Сюда записывается число (при ошибке парсинга не изменяется, поток переходит в ошибку).
          * @return Ссылка на текущий поток (`*this`).
          * @note Исключения парсинга перехватываются внутри; при ошибке выставляется `SOCK_EINVAL`.
          */
-        StreamSocket& operator>>(int8_t& value);
+        SocketStream& operator>>(int8_t& value);
         /**
          * @brief Читает строку и строго парсит её как `int16_t` (`-32768..32767`).
          * @param [out] value Сюда записывается число (при ошибке парсинга не изменяется).
          * @return Ссылка на текущий поток (`*this`).
          * @note Исключения парсинга перехватываются внутри; при ошибке выставляется `SOCK_EINVAL`.
          */
-        StreamSocket& operator>>(int16_t& value);
+        SocketStream& operator>>(int16_t& value);
         /**
          * @brief Читает строку и строго парсит её как `int32_t`.
          * @param [out] value Сюда записывается число (при ошибке парсинга не изменяется).
          * @return Ссылка на текущий поток (`*this`).
          * @note Исключения парсинга перехватываются внутри; при ошибке выставляется `SOCK_EINVAL`.
          */
-        StreamSocket& operator>>(int32_t& value);
+        SocketStream& operator>>(int32_t& value);
         /**
          * @brief Читает строку и строго парсит её как `int64_t`.
          * @param [out] value Сюда записывается число (при ошибке парсинга не изменяется).
          * @return Ссылка на текущий поток (`*this`).
          * @note Исключения парсинга перехватываются внутри; при ошибке выставляется `SOCK_EINVAL`.
          */
-        StreamSocket& operator>>(int64_t& value);
+        SocketStream& operator>>(int64_t& value);
         /**
          * @brief Читает строку и строго парсит её как `uint8_t` (`0..255`; отрицательные числа отклоняются).
          * @param [out] value Сюда записывается число (при ошибке парсинга не изменяется).
          * @return Ссылка на текущий поток (`*this`).
          * @note Исключения парсинга перехватываются внутри; при ошибке выставляется `SOCK_EINVAL`.
          */
-        StreamSocket& operator>>(uint8_t& value);
+        SocketStream& operator>>(uint8_t& value);
         /**
          * @brief Читает строку и строго парсит её как `uint16_t` (`0..65535`; отрицательные числа отклоняются).
          * @param [out] value Сюда записывается число (при ошибке парсинга не изменяется).
          * @return Ссылка на текущий поток (`*this`).
          * @note Исключения парсинга перехватываются внутри; при ошибке выставляется `SOCK_EINVAL`.
          */
-        StreamSocket& operator>>(uint16_t& value);
+        SocketStream& operator>>(uint16_t& value);
         /**
          * @brief Читает строку и строго парсит её как `uint32_t` (отрицательные числа отклоняются).
          * @param [out] value Сюда записывается число (при ошибке парсинга не изменяется).
          * @return Ссылка на текущий поток (`*this`).
          * @note Исключения парсинга перехватываются внутри; при ошибке выставляется `SOCK_EINVAL`.
          */
-        StreamSocket& operator>>(uint32_t& value);
+        SocketStream& operator>>(uint32_t& value);
         /**
          * @brief Читает строку и строго парсит её как `uint64_t` (отрицательные числа отклоняются).
          * @param [out] value Сюда записывается число (при ошибке парсинга не изменяется).
          * @return Ссылка на текущий поток (`*this`).
          * @note Исключения парсинга перехватываются внутри; при ошибке выставляется `SOCK_EINVAL`.
          */
-        StreamSocket& operator>>(uint64_t& value);
+        SocketStream& operator>>(uint64_t& value);
         /**
          * @brief Читает строку и строго парсит её как конечное число `float` в классической локали (`NaN` и `Inf` отклоняются).
          * @param [out] value Сюда записывается число (при ошибке парсинга не изменяется).
          * @return Ссылка на текущий поток (`*this`).
          * @note Исключения парсинга перехватываются внутри; при ошибке выставляется `SOCK_EINVAL`.
          */
-        StreamSocket& operator>>(float& value);
+        SocketStream& operator>>(float& value);
         /**
          * @brief Читает строку и строго парсит её как конечное число `double` в классической локали (`NaN` и `Inf` отклоняются).
          * @param [out] value Сюда записывается число (при ошибке парсинга не изменяется).
          * @return Ссылка на текущий поток (`*this`).
          * @note Исключения парсинга перехватываются внутри; при ошибке выставляется `SOCK_EINVAL`.
          */
-        StreamSocket& operator>>(double& value);
+        SocketStream& operator>>(double& value);
         /**
          * @brief Принимает бинарный пакет в `ByteBuffer` (эквивалент `ReadPacket()` с лимитом `DefaultMaxPacketSize`).
          * @param [out] buffer Целевой `ByteBuffer` (очищается, заполняется и перематывается в начало).
          * @return Ссылка на текущий поток (`*this`).
          * @throws std::bad_alloc При нехватке памяти для расширения `buffer`.
          */
-        StreamSocket& operator>>(ByteBuffer& buffer);
+        SocketStream& operator>>(ByteBuffer& buffer);
     };
 }
 

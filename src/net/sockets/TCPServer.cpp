@@ -885,10 +885,10 @@ namespace other::net::sockets
         return clientSocket;
     }
 
-    // Принимает входящего клиента и оборачивает его в потоковый StreamSocket.
-    StreamSocket TCPServer::AcceptStream() noexcept
+    // Принимает входящего клиента и оборачивает его в потоковый SocketStream.
+    SocketStream TCPServer::AcceptStream() noexcept
     {
-        return StreamSocket(AcceptSocket());
+        return SocketStream(AcceptSocket());
     }
 
     // Неблокирующе отправляет сырые байты клиенту; остаток помещает в sendQueue.
@@ -1005,7 +1005,7 @@ namespace other::net::sockets
         return Send(id, reinterpret_cast<const char*>(buffer.Data()), buffer.Size());
     }
 
-    // Отправляет ByteBuffer с 4-байтным заголовком длины в Big-Endian атомарно (совместим с StreamSocket::ReadPacket).
+    // Отправляет ByteBuffer с 4-байтным заголовком длины в Big-Endian атомарно (совместим с SocketStream::ReadPacket).
     bool TCPServer::SendPacket(ClientId id, const ByteBuffer& packet)
     {
         if (packet.Size() > static_cast<size_t>(std::numeric_limits<int>::max()))

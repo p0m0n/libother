@@ -3,7 +3,7 @@
 
 
 #include "Socket.h"
-#include "StreamSocket.h"
+#include "SocketStream.h"
 #include "ByteBuffer.h"
 #include "SocketSelector.h"
 
@@ -388,11 +388,11 @@ namespace other::net::sockets
          */
         Socket Accept(std::string& outClientIp, int& outClientPort);
         /**
-         * @brief Принимает входящее подключение и сразу оборачивает его в потоковый `StreamSocket`.
-         * @return Объект `StreamSocket` (проверяйте `stream.SockInternal().IsCreated()` на успех).
+         * @brief Принимает входящее подключение и сразу оборачивает его в потоковый `SocketStream`.
+         * @return Объект `SocketStream` (проверяйте `stream.SockInternal().IsCreated()` на успех).
          * @note Гарантированно не выбрасывает исключений (`noexcept`).
          */
-        StreamSocket AcceptStream() noexcept;
+        SocketStream AcceptStream() noexcept;
 
 
         ///////////////////////////////////////////////////////////////////////
@@ -426,7 +426,7 @@ namespace other::net::sockets
          */
         bool Send(ClientId id, const ByteBuffer& buffer);
         /**
-         * @brief Отправляет `ByteBuffer` с 4-байтным заголовком длины в Big-Endian (совместим с `StreamSocket::ReadPacket()`).
+         * @brief Отправляет `ByteBuffer` с 4-байтным заголовком длины в Big-Endian (совместим с `SocketStream::ReadPacket()`).
          * @param [in] id     Идентификатор клиента.
          * @param [in] packet Пакет для отправки (допускается пустой буфер — отправится 4-байтный ноль).
          * @return `true` при успехе; `false` при ошибке или превышении `INT_MAX` (`SOCK_EMSGSIZE`).

@@ -393,17 +393,17 @@ namespace
     }
 
     // =========================================================================
-    // ТЕСТ 5: ПАКЕТНЫЙ ФРЕЙМИНГ SENDPACKET / RECVPACKET + STREAMSOCKET
+    // ТЕСТ 5: ПАКЕТНЫЙ ФРЕЙМИНГ SENDPACKET / RECVPACKET + SocketStream
     // =========================================================================
 
     /**
      * @brief Проверяет `SendPacket` и `RecvPacket` (`ByteBuffer` с Big-Endian заголовком длины),
-     *        пустой пакет, лимит `maxPacketSize` и совместимость с `StreamSocket::ReadPacket()`.
+     *        пустой пакет, лимит `maxPacketSize` и совместимость с `SocketStream::ReadPacket()`.
      * @param [in,out] tr Регистратор проверок.
      */
     void TestPacketFramingAndStreamInterop(TestRunner& tr)
     {
-        tr.BeginSuite("5. Пакетный фрейминг SendPacket / RecvPacket и совместимость с StreamSocket");
+        tr.BeginSuite("5. Пакетный фрейминг SendPacket / RecvPacket и совместимость с SocketStream");
 
         TCPServer srv(AF_INET, "127.0.0.1", 0);
         const int port = srv.LocalPort();
@@ -413,7 +413,7 @@ namespace
             return;
         }
 
-        // Сервер принимает пакеты через StreamSocket::ReadPacket и отправляет ответ через TCPServer::SendPacket.
+        // Сервер принимает пакеты через SocketStream::ReadPacket и отправляет ответ через TCPServer::SendPacket.
         std::mutex mtx;
         bool serverPacketOk = false;
         uint32_t gotTag     = 0;
@@ -425,7 +425,7 @@ namespace
             const Socket* s = srv.GetClientSocket(id);
             if (!s)
                 return;
-            // Для демонстрации совместимости: в этом тесте сервер читает пакет через StreamSocket
+            // Для демонстрации совместимости: в этом тесте сервер читает пакет через SocketStream
             // на дублирующем/принятом потоке, а в основном цикле отправляет пакет через TCPServer::SendPacket.
             (void)s;
         });
@@ -642,16 +642,16 @@ namespace
     }
 
     // =========================================================================
-    // ТЕСТ 8: СОЗДАНИЕ STREAMSOCKET ЧЕРЕЗ SOCKSTREAM()
+    // ТЕСТ 8: СОЗДАНИЕ SocketStream ЧЕРЕЗ SOCKSTREAM()
     // =========================================================================
 
     /**
-     * @brief Проверяет передачу владения сокетом в `StreamSocket` через `TCPClient::SockStream()`.
+     * @brief Проверяет передачу владения сокетом в `SocketStream` через `TCPClient::SockStream()`.
      * @param [in,out] tr Регистратор проверок.
      */
     void TestSockStreamHandoff(TestRunner& tr)
     {
-        tr.BeginSuite("8. Передача владения в StreamSocket через TCPClient::SockStream()");
+        tr.BeginSuite("8. Передача владения в SocketStream через TCPClient::SockStream()");
 
         TCPServer srv(AF_INET, "127.0.0.1", 0);
         const int port = srv.LocalPort();
@@ -669,13 +669,13 @@ namespace
             return;
         }
 
-        StreamSocket clientStream = client.SockStream();
+        SocketStream clientStream = client.SockStream();
         tr.Check(!client.Connected() && !client.SockInternal().IsCreated(),
                  "После SockStream() сам TCPClient освободил сокет (Connected() == false)");
         tr.Check(clientStream.IsGood() && clientStream.SockInternal().IsCreated(),
-                 "Возвращённый StreamSocket валиден и готов к работе");
+                 "Возвращённый SocketStream валиден и готов к работе");
 
-        StreamSocket serverStream(std::move(accepted));
+        SocketStream serverStream(std::move(accepted));
         clientStream << "STREAM_HANDOFF\n" << uint32_t(2026);
         tr.Check(clientStream.IsGood(), "clientStream отправил строку и uint32_t");
 
@@ -936,7 +936,7 @@ int main()
 [SUITE OK]     4. Обмен данными, строками и ByteBuffer между TCPClient и TCPServer
 
 ========================================================================
-[TEST] 5. Пакетный фрейминг SendPacket / RecvPacket и совместимость с StreamSocket
+[TEST] 5. Пакетный фрейминг SendPacket / RecvPacket и совместимость с SocketStream
 ========================================================================
 [PASS] Сервер запущен на порту 28486
 [PASS] TCPClient подключился к серверу
@@ -948,7 +948,7 @@ int main()
 [PASS] Отправлен пакет 64 байта для проверки maxPacketSize = 16
 [PASS] RecvPacket(maxPacketSize = 16) отклонил пакет 64 байта с SOCK_EMSGSIZE
 Error : recv error | Connection reset by peer.
-[SUITE OK]     5. Пакетный фрейминг SendPacket / RecvPacket и совместимость с StreamSocket
+[SUITE OK]     5. Пакетный фрейминг SendPacket / RecvPacket и совместимость с SocketStream
 
 ========================================================================
 [TEST] 6. Reconnect() после перезапуска сервера и SOCK_EDESTADDRREQ
@@ -979,15 +979,15 @@ Error : recv error | Connection reset by peer.
 [SUITE OK]     7. PollRead(), PollWrite(), Available() и штатный EOF
 
 ========================================================================
-[TEST] 8. Передача владения в StreamSocket через TCPClient::SockStream()
+[TEST] 8. Передача владения в SocketStream через TCPClient::SockStream()
 ========================================================================
 [PASS] Сервер запущен на порту 28496
 [PASS] Установлено соединение для SockStream()
 [PASS] После SockStream() сам TCPClient освободил сокет(Connected() == false)
-[PASS] Возвращённый StreamSocket валиден и готов к работе
+[PASS] Возвращённый SocketStream валиден и готов к работе
 [PASS] clientStream отправил строку и uint32_t
 [PASS] serverStream принял text = 'STREAM_HANDOFF', year = 2026
-[SUITE OK]     8. Передача владения в StreamSocket через TCPClient::SockStream()
+[SUITE OK]     8. Передача владения в SocketStream через TCPClient::SockStream()
 
 ========================================================================
 [TEST] 9. Интеграционный тест нескольких TCPClient с TCPServer и ByteBuffer

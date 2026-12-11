@@ -463,10 +463,10 @@ namespace other::net::sockets
     int         TCPClient::LocalPort() const                     { return _socket.LocalPort(); }
     int         TCPClient::RemotePort() const                    { return _socket.RemotePort(); }
 
-    // Передаёт владение внутренним сокетом в StreamSocket (сам TCPClient при этом закрывается).
-    StreamSocket TCPClient::SockStream() noexcept
+    // Передаёт владение внутренним сокетом в SocketStream (сам TCPClient при этом закрывается).
+    SocketStream TCPClient::SockStream() noexcept
     {
         _boundLocally = false;
-        return StreamSocket(std::move(_socket));
+        return SocketStream(std::move(_socket));
     }
 }

@@ -1,16 +1,18 @@
-/**
- * @file ClientApp.cpp
- * @brief Отдельное консольное клиентское приложение на базе `TCPClient` и `ByteBuffer`.
+/*
+ * Copyright (C) 2026 p0m0n <https://github.com/p0m0n/libother>
  *
- * @details
- * Запускается как самостоятельный бинарник:
- *   `ClientApp [host] [port]` (по умолчанию `127.0.0.1` и `9090`).
- * Подключается к серверу, читает вводимые в консоль строки и отправляет их как пакеты `ByteBuffer`,
- * одновременно принимая и выводя в консоль сообщения от сервера.
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
  *
- * Команды в консоли клиента:
- * - `/quit` или `/exit` — закрыть соединение и выйти;
- * - любой другой текст — отправляется серверу после нажатия Enter.
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
 #include "TCPClient.h"

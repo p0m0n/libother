@@ -1,29 +1,18 @@
-﻿/**
- * @file TestTCPServer.cpp
- * @brief Комплексный набор модульных и интеграционных тестов для `other::net::sockets::TCPServer`.
+﻿/*
+ * Copyright (C) 2026 p0m0n <https://github.com/p0m0n/libother>
  *
- * @details
- * Файл содержит точку входа `main()` и 8 тестовых сценариев, проверяющих `TCPServer`
- * на Windows (Winsock2) и Linux (POSIX):
- * 1. Конструкторы, запуск/остановка (`Start`, `Stop`, `Active`, `IsListening`, `LocalPort`, `Uptime`),
- *    негативные сценарии (`Stop` на остановленном сервере, `PollOnce` без запуска).
- * 2. Move-конструктор и move-присваивание запущенного сервера с сохранением активных клиентов.
- * 3. Ручной режим слушателя: `Pending()`, `Accept(ip, port)`, `AcceptSocket()`, `AcceptStream()`
- *    и потоковый обмен через `SocketStream`.
- * 4. Событийный режим (`PollOnce` / `SocketSelector`): `OnClientConnected`, `OnClientData`,
- *    `GetClientSocket()`, `GetClientInfo()` (`connectedAt`, `uptime`, счётчики), `OnClientDisconnected`.
- * 5. Отправка и рассылка: адресный `Send(id, ...)` и `Broadcast(..., excludeClientId)`.
- * 6. Пакетный фрейминг `SendPacket` / `BroadcastPacket` (`ByteBuffer` с 4-байтным Big-Endian
- *    заголовком) в связке с `SocketStream::ReadPacket()`.
- * 7. Защита и управление клиентами: лимит `maxClients` (`totalRejected`), `DisconnectClient()`,
- *    `DisconnectAll()`, а также фоновый запуск `Run()` с потокобезопасной остановкой `RequestStop()`.
- * 8. Мини-нагрузка: многоклиентский эхо-обмен с проверкой целостности данных и статистики `ServerStats`.
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
  *
- * Сборка (пример):
- * - Linux:   `g++ -std=c++20 -O2 -pthread TestTCPServer.cpp TCPServer.cpp SocketStream.cpp SocketSelector.cpp ByteBuffer.cpp Socket.cpp DateTime.cpp Utils.cpp -o TestTCPServer`
- * - Windows: `cl /std:c++20 /EHsc /O2 TestTCPServer.cpp TCPServer.cpp SocketStream.cpp SocketSelector.cpp ByteBuffer.cpp Socket.cpp DateTime.cpp Utils.cpp`
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
  *
- * @see TCPServer.h, SocketSelector.h, SocketStream.h, ByteBuffer.h, Socket.h
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
 #include "TCPServer.h"

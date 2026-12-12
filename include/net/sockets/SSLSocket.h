@@ -15,8 +15,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
  
-#ifndef OTHER_NET_SSL_SOCKET_H
-#define OTHER_NET_SSL_SOCKET_H
+#ifndef LIBOTHER_NET_SSL_SOCKET_H
+#define LIBOTHER_NET_SSL_SOCKET_H
 
 
 #include "Socket.h"
@@ -30,13 +30,23 @@ namespace other::net::sockets
     class SSLSocket
     {
     private:
-        Socket _socket;
+        Socket _socket; ///< Базовый системный сокет ОС под управлением RAII.
         
 
     public:
+	    //////////////////////////////////////////////////////////////////////
+        ///                  Конструкторы и деструктор                     ///
+        //////////////////////////////////////////////////////////////////////
+        /**
+         * @brief Создаёт пустой (неинициализированный) объект `SSLSocket`.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
         SSLSocket() noexcept;
+        /**
+         * @brief Деструктор: освобождает TLS/SSL-ресурсы и закрывает базовый сокет.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
         ~SSLSocket() noexcept;
-		
 		/**
          * @brief Конструктор перемещения: переносит владение дескриптором, метаданными и статистикой из `other`.
          * @param [in,out] other Исходный объект `SSLSocket`; после перемещения становится закрытым и обнулённым.
@@ -50,15 +60,10 @@ namespace other::net::sockets
          * @note Безопасен при самоприсваивании. Гарантированно не выбрасывает исключений (`noexcept`).
          */
         SSLSocket& operator=(SSLSocket&& other) noexcept;
-
         // Копирование запрещено: одним системным дескриптором может владеть только один объект SSLSocket.
         SSLSocket(const SSLSocket&) = delete;
         SSLSocket& operator=(const SSLSocket&) = delete;
-
-
-
-        
     };
 }
 
-#endif // OTHER_NET_SSL_SOCKET_H
+#endif // LIBOTHER_NET_SSL_SOCKET_H

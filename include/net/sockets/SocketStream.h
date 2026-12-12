@@ -76,13 +76,19 @@ namespace other::net::sockets
         void SetStreamError(int errCode) noexcept;
 
     public:
+	    //////////////////////////////////////////////////////////////////////
+        ///                          Константы                             ///
+        //////////////////////////////////////////////////////////////////////
         /** @brief Размер внутреннего буфера предчтения по умолчанию (4 КБ). */
         static constexpr size_t   DefaultReadBufferSize = 4096;
         /** @brief Максимальная длина строки по умолчанию для `ReadLine` / `ReadUntil` (64 КБ, защита от DoS). */
         static constexpr size_t   DefaultMaxLineLength  = 65536;
         /** @brief Максимальный размер одного бинарного пакета `ByteBuffer` по умолчанию (64 МБ). */
         static constexpr uint32_t DefaultMaxPacketSize  = 64U * 1024U * 1024U;
-
+		
+		//////////////////////////////////////////////////////////////////////
+        ///                  Конструкторы и деструктор                     ///
+        //////////////////////////////////////////////////////////////////////
         /**
          * @brief Создаёт потоковую обёртку, забирая владение существующим сокетом через `std::move`.
          *
@@ -103,7 +109,6 @@ namespace other::net::sockets
          * @note Гарантированно не выбрасывает исключений (`noexcept`).
          */
         ~SocketStream() noexcept;
-
         // Копирование запрещено: SocketStream эксклюзивно владеет сокетом.
         SocketStream(const SocketStream&) = delete;
         SocketStream& operator=(const SocketStream&) = delete;

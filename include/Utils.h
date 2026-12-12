@@ -18,10 +18,8 @@
 #ifndef LIBOTHER_UTILS_H
 #define LIBOTHER_UTILS_H
 
-#include "Define.h"
 
-#include <charconv>
-#include <concepts>
+#include "Define.h"
 
 
 namespace other::utils
@@ -67,35 +65,56 @@ namespace other::utils
         bool Utf8DecodeCodePoint(std::string_view text, size_t& offset, char32_t& outCodePoint);
         /**
          * @brief Проверяет, является ли строка корректной последовательностью UTF-8.
+         * @param [in] text Проверяемая строка.
+         * @return `true`, если строка содержит валидный UTF-8; иначе `false`.
          */
         bool IsValidUtf8(std::string_view text);
         /**
          * @brief Подсчитывает количество символов (кодовых точек Unicode) в валидной UTF-8 строке.
-         * @return Количество символов или static_cast<size_t>(-1), если строка содержит невалидный UTF-8.
+         * @param [in] text Входная строка UTF-8.
+         * @return Количество кодовых точек или `static_cast<size_t>(-1)` при невалидном UTF-8.
          */
         size_t Utf8Length(std::string_view text);
         /**
-         * @brief Кодирует строку UTF-32 (std::u32string_view) в UTF-8 (std::string).
+         * @brief Кодирует строку UTF-32 в UTF-8.
+         * @param [in]  input  Входная строка UTF-32.
+         * @param [out] output Результирующая строка UTF-8.
+         * @return `true` при успехе; `false` при недопустимой кодовой точке.
          */
         bool Utf32ToUtf8(std::u32string_view input, std::string& output);
         /**
-         * @brief Декодирует строку UTF-8 (std::string_view) в UTF-32 (std::u32string).
+         * @brief Декодирует строку UTF-8 в UTF-32.
+         * @param [in]  input  Входная строка UTF-8.
+         * @param [out] output Результирующая строка UTF-32.
+         * @return `true` при успехе; `false` при невалидном UTF-8.
          */
         bool Utf8ToUtf32(std::string_view input, std::u32string& output);
         /**
-         * @brief Кодирует строку UTF-16 (std::u16string_view, включая суррогатные пары) в UTF-8.
+         * @brief Кодирует строку UTF-16 (включая суррогатные пары) в UTF-8.
+         * @param [in]  input  Входная строка UTF-16.
+         * @param [out] output Результирующая строка UTF-8.
+         * @return `true` при успехе; `false` при некорректной суррогатной паре.
          */
         bool Utf16ToUtf8(std::u16string_view input, std::string& output);
         /**
-         * @brief Декодирует строку UTF-8 (std::string_view) в UTF-16 (std::u16string, с суррогатными парами).
+         * @brief Декодирует строку UTF-8 в UTF-16 (с формированием суррогатных пар).
+         * @param [in]  input  Входная строка UTF-8.
+         * @param [out] output Результирующая строка UTF-16.
+         * @return `true` при успехе; `false` при невалидном UTF-8.
          */
         bool Utf8ToUtf16(std::string_view input, std::u16string& output);
         /**
-         * @brief Кодирует кроссплатформенную широкую строку (std::wstring_view: UTF-16 на Windows, UTF-32 на Linux/macOS) в UTF-8.
+         * @brief Кодирует широкую строку `std::wstring_view` (UTF-16 на Windows, UTF-32 на Linux) в UTF-8.
+         * @param [in]  input  Входная широкая строка.
+         * @param [out] output Результирующая строка UTF-8.
+         * @return `true` при успехе; `false` при ошибке кодирования.
          */
         bool WideToUtf8(std::wstring_view input, std::string& output);
         /**
-         * @brief Декодирует UTF-8 строку в кроссплатформенную std::wstring (UTF-16 на Windows, UTF-32 на Linux/macOS).
+         * @brief Декодирует строку UTF-8 в `std::wstring` (UTF-16 на Windows, UTF-32 на Linux).
+         * @param [in]  input  Входная строка UTF-8.
+         * @param [out] output Результирующая широкая строка.
+         * @return `true` при успехе; `false` при невалидном UTF-8.
          */
         bool Utf8ToWide(std::string_view input, std::wstring& output);
     } // !End namespace utf8.

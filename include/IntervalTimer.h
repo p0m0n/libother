@@ -32,8 +32,8 @@ namespace other::time::timer
     class IntervalTimer
     {
     private:
-        TimeSpan _interval;          // Длительность одного периода срабатывания (Get/Set).
-        TimeSpan _currents;          // Текущее накопленное время (аккумулятор) (Get/Set).
+        TimeSpan _interval;          ///< Длительность одного периода срабатывания.
+        TimeSpan _currents;          ///< Текущее накопленное время (аккумулятор).
 
     public:
         /**
@@ -92,7 +92,8 @@ namespace other::time::timer
         }
 
         /**
-         * @brief Возвращает прогресс текущего интервала в диапазоне [0.0, 1.0].
+         * @brief Возвращает прогресс текущего интервала в диапазоне `[0.0, 1.0]`.
+         * @return Нормализованный прогресс от `0.0` до `1.0` (`0.0`, если интервал `<= 0`).
          */
         double Progress() const
         {
@@ -105,6 +106,7 @@ namespace other::time::timer
 
         /**
          * @brief Возвращает текущий настроенный интервал срабатывания.
+         * @return Константная ссылка на длительность интервала `TimeSpan`.
          */
         const TimeSpan& Interval() const
         {
@@ -112,7 +114,8 @@ namespace other::time::timer
         }
 
         /**
-         * @brief Устанавливает новую длительность периода (отрицательные значения приводятся к 0).
+         * @brief Устанавливает новую длительность периода (отрицательные значения приводятся к `0`).
+         * @param [in] interval Новая длительность периода срабатывания.
          */
         void SetInterval(const TimeSpan& interval)
         {
@@ -121,6 +124,7 @@ namespace other::time::timer
 
         /**
          * @brief Возвращает текущее накопленное время.
+         * @return Константная ссылка на накопленный `TimeSpan`.
          */
         const TimeSpan& Currents() const
         {
@@ -128,7 +132,8 @@ namespace other::time::timer
         }
 
         /**
-         * @brief Принудительно задает накопленное значение таймера (отрицательные значения приводятся к 0).
+         * @brief Принудительно задаёт накопленное значение таймера (отрицательные значения приводятся к `0`).
+         * @param [in] current Новое значение аккумулятора времени.
          */
         void SetCurrents(const TimeSpan& current)
         {

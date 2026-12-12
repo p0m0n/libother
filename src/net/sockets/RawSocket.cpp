@@ -18,11 +18,6 @@
 #include "RawSocket.h"
 
 
-#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
-#   include <mstcpip.h> // SIO_RCVALL, RCVALL_ON, RCVALL_OFF
-#endif
-
-
 namespace other::net::sockets
 {
     ///////////////////////////////////////////////////////////////////////////

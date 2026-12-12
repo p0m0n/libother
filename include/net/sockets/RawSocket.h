@@ -83,9 +83,15 @@ namespace other::net::sockets
         // Копирование запрещено: одним дескриптором сырого сокета может владеть только один объект.
         RawSocket(const RawSocket&) = delete;
         RawSocket& operator=(const RawSocket&) = delete;
-
-        // Перемещение полностью делегируется безопасному move-конструктору и move-присваиванию Socket.
+        /**
+		 * @brief Конструктор перемещения: переносит владение базовым сокетом.
+		 * @note Гарантированно `noexcept`. 
+		 */
         RawSocket(RawSocket&&) noexcept = default;
+        /**
+		  * @brief Оператор перемещающего присваивания: закрывает текущий сокет и забирает ресурсы другого. 
+		  * @return `*this`. @note Гарантированно `noexcept`. 
+		  */
         RawSocket& operator=(RawSocket&&) noexcept = default;
 
 
@@ -200,7 +206,7 @@ namespace other::net::sockets
          * На Windows всегда возвращает `false` и выставляет `SOCK_ENOPROTOOPT` (на Windows используйте `Bind(localIp)`).
          * @param [in] interfaceName Имя сетевого интерфейса Linux (например, `"eth0"`, `"lo"`, `"wlan0"`).
          * @return `true` при успехе на Linux; `false` при пустом имени (`SOCK_EINVAL`), ошибке ОС или на Windows.
-         * @note Требует прав администратора (на Windows без повышения прав вернёт `false` с ошибкой `SOCK_EACCES` / `10013`).
+         * @note Требует прав `root` или `CAP_NET_RAW` на Linux (на Windows всегда возвращает `false` с `SOCK_ENOPROTOOPT`).
          */
         bool SetBindToDevice(const std::string& interfaceName) noexcept;
 

@@ -38,12 +38,13 @@
    - **Windows:** подключить пути `include/`, `include/net/sockets/`, `src/` и библиотеку `ws2_32.lib` (рекомендуется флаг `/utf-8`).
    - **Linux:** добавить `-std=c++20 -pthread` и пути `-Iinclude -Iinclude/net/sockets -Isrc`.
    
-   Пример сборки теста на Linux:
-   ```bash
-      g++ -std=c++20 -pthread -Iinclude -Iinclude/net/sockets -Isrc \
-      test/TestUDPSocket.cpp src/net/sockets/UDPSocket.cpp src/net/sockets/Socket.cpp \
-      src/DateTime.cpp src/TimeSpan.cpp -o test_udp && ./test_udp
-    ```
+Пример сборки теста на Linux:
+
+```bash
+g++ -std=c++20 -pthread -Iinclude -Iinclude/net/sockets -Isrc \
+  test/TestUDPSocket.cpp src/net/sockets/UDPSocket.cpp src/net/sockets/Socket.cpp \
+  src/DateTime.cpp src/TimeSpan.cpp -o test_udp && ./test_udp
+```
 
 ## Лицензия
 Проект распространяется под лицензией **GNU General Public License v3.0** — подробности в файле [LICENSE](https://www.google.com/search?q=LICENSE).

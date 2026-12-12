@@ -24,6 +24,7 @@
    - `SocketStream`   — буферизованный потоковый адаптер для чтения/записи строк, примитивов и пакетов поверх `Socket`.
    - `ByteBuffer`     — динамический буфер для бинарной сериализации и десериализации сетевых пакетов.
    - `SSLSocket`      — зарезервированный класс для TLS/SSL-соединений *(в разработке)*.
+   - `UnixSocket`     — кроссплатформенная обёртка локального сокета домена Unix (`AF_UNIX`, Windows 10/11 и Linux) для быстрого IPC с автоудалением файла сокета, `socketpair` и `SO_PEERCRED` на Linux.
 
 **Кодирование (`other::crypt::base`):**
    - `Base` — набор алгоритмов кодирования и декодирования бинарных данных (Base16, Base26, Base32 / Hex / Crockford, Base36, Base45, Base58 Bitcoin / Flickr / Ripple, Base62, Base64 / URL, Base85 Math / Z85 / ASCII85 / PDF) и PEM-макросы.

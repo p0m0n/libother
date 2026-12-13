@@ -132,6 +132,9 @@ namespace other::net::sockets
     class TCPServer
     {
     public:
+        ///////////////////////////////////////////////////////////////////////
+        ///                         ТИПЫ КОЛБЭКОВ                           ///
+        ///////////////////////////////////////////////////////////////////////
         /** @brief Колбэк при подключении нового клиента в Event Loop: `(id, clientIp, clientPort)`. */
         using OnConnectedCallback    = std::function<void(ClientId, const std::string&, int)>;
         /** @brief Колбэк при получении порции данных от клиента: `(id, data, size)`. */
@@ -226,6 +229,9 @@ namespace other::net::sockets
         void NotifyError(int errorCode, const std::string& context) const;
 
     public:
+        ///////////////////////////////////////////////////////////////////////
+        ///            КОНСТРУКТОРЫ, ПЕРЕМЕЩЕНИЕ И ДЕСТРУКТОР               ///
+        ///////////////////////////////////////////////////////////////////////
         /**
          * @brief Создаёт пустой (незапущенный) экземпляр `TCPServer` с указанной конфигурацией.
          * @param [in] config Параметры сервера (`ServerConfig`, по умолчанию значения по умолчанию).

@@ -19,12 +19,6 @@
 
 namespace other::time::timer
 {
-    ThreadTimer* ThreadTimer::Instance()
-    {
-        static ThreadTimer _instance;
-        return &_instance;
-    }
-
     ThreadTimer::ThreadTimer(std::shared_ptr<Timer> timer)
         : _timer(timer ? std::move(timer) : std::make_shared<Timer>())
         , _running(false)

@@ -18,6 +18,7 @@
 #include "TimeSpan.h"
 #include "private/PrivateTime.hpp"
 
+
 namespace other::time
 {
     // Безопасное преобразование дробного значения в тики с проверкой NaN/Inf и переполнения.
@@ -42,8 +43,7 @@ namespace other::time
     }
 
     // Делегирующий конструктор (Ч:М:С).
-    TimeSpan::TimeSpan(int hours, int minutes, int seconds)
-        : TimeSpan(0, hours, minutes, seconds, 0)
+    TimeSpan::TimeSpan(int hours, int minutes, int seconds) : TimeSpan(0, hours, minutes, seconds, 0)
     {
     }
 
@@ -98,6 +98,7 @@ namespace other::time
         {
             throw std::out_of_range("TimeSpan: Duration overflow on MinValue.");
         }
+		
         return TimeSpan(_ticks >= 0 ? _ticks : -_ticks);
     }
 
@@ -108,6 +109,7 @@ namespace other::time
         {
             throw std::out_of_range("TimeSpan: Negate overflow on MinValue.");
         }
+		
         return TimeSpan(-_ticks);
     }
 
@@ -132,9 +134,7 @@ namespace other::time
         if (_ticks < 0)
             ss << "-";
 
-        const uint64_t absTicks = (_ticks < 0)
-            ? (0ULL - static_cast<uint64_t>(_ticks))
-            : static_cast<uint64_t>(_ticks);
+        const uint64_t absTicks = (_ticks < 0) ? (0ULL - static_cast<uint64_t>(_ticks)) : static_cast<uint64_t>(_ticks);
 
         const uint64_t days         = absTicks / static_cast<uint64_t>(TICKS_PER_DAY);
         const uint64_t hours        = (absTicks / static_cast<uint64_t>(TICKS_PER_HOUR)) % 24ULL;
@@ -163,9 +163,7 @@ namespace other::time
         if (_ticks < 0)
             ss << "-";
 
-        const uint64_t absTicks = (_ticks < 0)
-            ? (0ULL - static_cast<uint64_t>(_ticks))
-            : static_cast<uint64_t>(_ticks);
+        const uint64_t absTicks = (_ticks < 0) ? (0ULL - static_cast<uint64_t>(_ticks)) : static_cast<uint64_t>(_ticks);
 
         const uint64_t day         = absTicks / static_cast<uint64_t>(TICKS_PER_DAY);
         const uint64_t hour        = (absTicks / static_cast<uint64_t>(TICKS_PER_HOUR)) % 24ULL;
@@ -399,8 +397,7 @@ namespace other::time
         auto read_digits = [&](size_t& pos, size_t minDigits, size_t maxDigits, std::string& outDigits) -> bool
         {
             size_t start = pos;
-            while (pos < input.length() && (pos - start) < maxDigits &&
-                   std::isdigit(static_cast<unsigned char>(input[pos])))
+            while (pos < input.length() && (pos - start) < maxDigits && std::isdigit(static_cast<unsigned char>(input[pos])))
             {
                 pos++;
             }
@@ -418,6 +415,7 @@ namespace other::time
             std::string digits;
             if (!read_digits(pos, minDigits, maxDigits, digits))
                 return false;
+			
             return ParseStrictNonNegativeInt64(digits, outVal);
         };
 
@@ -439,6 +437,7 @@ namespace other::time
                         dCount++;
                         fPos++;
                     }
+					
                     fPos--;
 
                     // Количество цифр для дней не может превышать 10 и должно быть не меньше dCount.
@@ -452,6 +451,7 @@ namespace other::time
                 {
                     if (!read_number(inputPos, 2, 2, hours) || hours >= 24)
                         return false;
+					
                     fPos++;
                 }
                 else if (fChar == 'h')
@@ -463,6 +463,7 @@ namespace other::time
                 {
                     if (!read_number(inputPos, 2, 2, minutes) || minutes >= 60)
                         return false;
+					
                     fPos++;
                 }
                 else if (fChar == 'm')
@@ -474,6 +475,7 @@ namespace other::time
                 {
                     if (!read_number(inputPos, 2, 2, seconds) || seconds >= 60)
                         return false;
+					
                     fPos++;
                 }
                 else if (fChar == 's')
@@ -489,6 +491,7 @@ namespace other::time
                         fCount++;
                         fPos++;
                     }
+					
                     fPos--;
 
                     if (fCount > 7)
@@ -507,6 +510,7 @@ namespace other::time
                     // Строгое совпадение разделителя / литерального символа.
                     if (input[inputPos] != fChar)
                         return false;
+					
                     inputPos++;
                 }
             }
@@ -683,14 +687,10 @@ namespace other::time
     }
 
     // Безопасное суммирование неотрицательных компонентов в uint64_t с поддержкой TimeSpan::MinValue.
-    bool TryComponentsToSignedTicks(
-        int64_t days, int64_t hours, int64_t minutes, int64_t seconds, int64_t fracTicks,
-        bool negative, int64_t& outTicks)
+    bool TryComponentsToSignedTicks(int64_t days, int64_t hours, int64_t minutes, int64_t seconds, int64_t fracTicks, bool negative, int64_t& outTicks)
     {
         // Для отрицательного интервала максимальный модуль равен 2^63 (MinValue), для положительного — 2^63 - 1 (MaxValue).
-        const uint64_t maxMagnitude = negative
-            ? (static_cast<uint64_t>(MaxTicksTimeSpan) + 1ULL)
-            : static_cast<uint64_t>(MaxTicksTimeSpan);
+        const uint64_t maxMagnitude = negative ? (static_cast<uint64_t>(MaxTicksTimeSpan) + 1ULL) : static_cast<uint64_t>(MaxTicksTimeSpan);
 
         // Аккумулятор модуля тиков в беззнаковом 64-битном типе.
         uint64_t total = 0ULL;
@@ -700,9 +700,11 @@ namespace other::time
         {
             if (value < 0)
                 return false;
+			
             const uint64_t uval = static_cast<uint64_t>(value);
             if (uval > (maxMagnitude - total) / factor)
                 return false;
+			
             total += uval * factor;
             return true;
         };

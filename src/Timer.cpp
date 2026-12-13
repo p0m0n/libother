@@ -49,15 +49,7 @@ namespace other::time::timer
         endOut   = toUtc(endIn);
     }
 
-    Timer* Timer::Instance()
-    {
-        static Timer _instance;
-        return &_instance;
-    }
-
-    Timer::Timer(uint64_t timerId)
-        : _timerId(timerId)
-        , _totalCreated(0)
+    Timer::Timer(uint64_t timerId) : _timerId(timerId), _totalCreated(0)
     {
     }
 

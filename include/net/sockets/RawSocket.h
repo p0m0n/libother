@@ -51,6 +51,10 @@ namespace other::net::sockets
         Socket _socket; ///< Базовый системный сокет ОС (`SOCK_RAW`) под управлением RAII.
 
     public:
+        ///////////////////////////////////////////////////////////////////////
+        ///            КОНСТРУКТОРЫ, ПЕРЕМЕЩЕНИЕ И ДЕСТРУКТОР               ///
+        ///////////////////////////////////////////////////////////////////////
+
         /**
          * @brief Создаёт пустой (неоткрытый) объект `RawSocket` без системных вызовов.
          * @note Гарантированно не выбрасывает исключений (`noexcept`).
@@ -84,15 +88,18 @@ namespace other::net::sockets
         RawSocket(const RawSocket&) = delete;
         RawSocket& operator=(const RawSocket&) = delete;
         /**
-		 * @brief Конструктор перемещения: переносит владение базовым сокетом.
-		 * @note Гарантированно `noexcept`. 
-		 */
-        RawSocket(RawSocket&&) noexcept = default;
+         * @brief Конструктор перемещения: переносит владение базовым сырым сокетом из `other`.
+         * @param [in,out] other Перемещаемый объект `RawSocket`; после перемещения становится закрытым.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
+        RawSocket(RawSocket&& other) noexcept = default;
         /**
-		  * @brief Оператор перемещающего присваивания: закрывает текущий сокет и забирает ресурсы другого. 
-		  * @return `*this`. @note Гарантированно `noexcept`. 
-		  */
-        RawSocket& operator=(RawSocket&&) noexcept = default;
+         * @brief Оператор перемещающего присваивания: закрывает текущий сокет и переносит ресурсы из `other`.
+         * @param [in,out] other Перемещаемый объект `RawSocket`; после перемещения становится закрытым.
+         * @return Ссылка на текущий объект (`*this`).
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
+        RawSocket& operator=(RawSocket&& other) noexcept = default;
 
 
         ///////////////////////////////////////////////////////////////////////

@@ -48,7 +48,7 @@ namespace other::net::sockets
     class UDPSocket
     {
     private:
-        Socket _socket; ///< Базовый системный UDP-сокет ОС (`SOCK_DGRAM`) под управлением RAII.
+        Socket _socket;          ///< Базовый системный UDP-сокет ОС (`SOCK_DGRAM`) под управлением RAII.
 
     public:
         ///////////////////////////////////////////////////////////////////////

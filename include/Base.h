@@ -21,152 +21,18 @@
 #include "Define.h"
 
 
-// ============================================================================
-//  Строковые макросы PEM-заголовков и футеров (RFC 7468 / OpenSSL / OpenSSH)
-// ============================================================================
-//  Примечание: формат PEM (Privacy-Enhanced Mail) использует кодирование Base64
-//  (по 64 символа в строке), обрамлённое стандартными маркерами BEGIN / END.
-//  Base64 является обратимым кодированием бинарных данных (DER -> ASCII),
-//  а не шифрованием.
-// ============================================================================
-
-/// @name Сертификаты X.509, запросы на подпись (CSR) и списки отзыва (CRL)
-/// @{
-
-/// @brief Начальный маркер стандартного сертификата X.509 (RFC 7468).
-#define PEM_BEGIN_CERTIFICATE               "-----BEGIN CERTIFICATE-----"
-/// @brief Конечный маркер стандартного сертификата X.509 (RFC 7468).
-#define PEM_END_CERTIFICATE                 "-----END CERTIFICATE-----"
-
-/// @brief Начальный маркер сертификата X.509 (устаревший вариант OpenSSL).
-#define PEM_BEGIN_X509_CERTIFICATE          "-----BEGIN X509 CERTIFICATE-----"
-/// @brief Конечный маркер сертификата X.509 (устаревший вариант OpenSSL).
-#define PEM_END_X509_CERTIFICATE            "-----END X509 CERTIFICATE-----"
-
-/// @brief Начальный маркер доверенного сертификата X.509 с метаданными OpenSSL.
-#define PEM_BEGIN_TRUSTED_CERTIFICATE       "-----BEGIN TRUSTED CERTIFICATE-----"
-/// @brief Конечный маркер доверенного сертификата X.509 с метаданными OpenSSL.
-#define PEM_END_TRUSTED_CERTIFICATE         "-----END TRUSTED CERTIFICATE-----"
-
-/// @brief Начальный маркер атрибутного сертификата X.509 (RFC 5755 / RFC 7468).
-#define PEM_BEGIN_ATTRIBUTE_CERTIFICATE     "-----BEGIN ATTRIBUTE CERTIFICATE-----"
-/// @brief Конечный маркер атрибутного сертификата X.509 (RFC 5755 / RFC 7468).
-#define PEM_END_ATTRIBUTE_CERTIFICATE       "-----END ATTRIBUTE CERTIFICATE-----"
-
-/// @brief Начальный маркер запроса на подпись сертификата PKCS#10 / CSR (RFC 7468).
-#define PEM_BEGIN_CERTIFICATE_REQUEST       "-----BEGIN CERTIFICATE REQUEST-----"
-/// @brief Конечный маркер запроса на подпись сертификата PKCS#10 / CSR (RFC 7468).
-#define PEM_END_CERTIFICATE_REQUEST         "-----END CERTIFICATE REQUEST-----"
-
-/// @brief Начальный маркер CSR (устаревший вариант Microsoft / OpenSSL).
-#define PEM_BEGIN_NEW_CERTIFICATE_REQUEST   "-----BEGIN NEW CERTIFICATE REQUEST-----"
-/// @brief Конечный маркер CSR (устаревший вариант Microsoft / OpenSSL).
-#define PEM_END_NEW_CERTIFICATE_REQUEST     "-----END NEW CERTIFICATE REQUEST-----"
-
-/// @brief Начальный маркер списка отозванных сертификатов X.509 CRL (RFC 7468).
-#define PEM_BEGIN_X509_CRL                  "-----BEGIN X509 CRL-----"
-/// @brief Конечный маркер списка отозванных сертификатов X.509 CRL (RFC 7468).
-#define PEM_END_X509_CRL                    "-----END X509 CRL-----"
-
-/// @}
-
-/// @name Закрытые ключи (PKCS#8, PKCS#1 RSA, SEC1 EC, DSA, OpenSSH)
-/// @{
-
-/// @brief Начальный маркер незашифрованного закрытого ключа PKCS#8 (RFC 7468).
-#define PEM_BEGIN_PRIVATE_KEY               "-----BEGIN PRIVATE KEY-----"
-/// @brief Конечный маркер незашифрованного закрытого ключа PKCS#8 (RFC 7468).
-#define PEM_END_PRIVATE_KEY                 "-----END PRIVATE KEY-----"
-
-/// @brief Начальный маркер зашифрованного закрытого ключа PKCS#8 (RFC 7468).
-#define PEM_BEGIN_ENCRYPTED_PRIVATE_KEY     "-----BEGIN ENCRYPTED PRIVATE KEY-----"
-/// @brief Конечный маркер зашифрованного закрытого ключа PKCS#8 (RFC 7468).
-#define PEM_END_ENCRYPTED_PRIVATE_KEY       "-----END ENCRYPTED PRIVATE KEY-----"
-
-/// @brief Начальный маркер закрытого ключа RSA в формате PKCS#1.
-#define PEM_BEGIN_RSA_PRIVATE_KEY           "-----BEGIN RSA PRIVATE KEY-----"
-/// @brief Конечный маркер закрытого ключа RSA в формате PKCS#1.
-#define PEM_END_RSA_PRIVATE_KEY             "-----END RSA PRIVATE KEY-----"
-
-/// @brief Начальный маркер закрытого ключа эллиптической кривой (SEC1 / RFC 5915).
-#define PEM_BEGIN_EC_PRIVATE_KEY            "-----BEGIN EC PRIVATE KEY-----"
-/// @brief Конечный маркер закрытого ключа эллиптической кривой (SEC1 / RFC 5915).
-#define PEM_END_EC_PRIVATE_KEY              "-----END EC PRIVATE KEY-----"
-
-/// @brief Начальный маркер закрытого ключа DSA (OpenSSL).
-#define PEM_BEGIN_DSA_PRIVATE_KEY           "-----BEGIN DSA PRIVATE KEY-----"
-/// @brief Конечный маркер закрытого ключа DSA (OpenSSL).
-#define PEM_END_DSA_PRIVATE_KEY             "-----END DSA PRIVATE KEY-----"
-
-/// @brief Начальный маркер закрытого ключа в формате OpenSSH.
-#define PEM_BEGIN_OPENSSH_PRIVATE_KEY       "-----BEGIN OPENSSH PRIVATE KEY-----"
-/// @brief Конечный маркер закрытого ключа в формате OpenSSH.
-#define PEM_END_OPENSSH_PRIVATE_KEY         "-----END OPENSSH PRIVATE KEY-----"
-
-/// @}
-
-/// @name Открытые ключи (SubjectPublicKeyInfo, PKCS#1 RSA, SSH2)
-/// @{
-
-/// @brief Начальный маркер открытого ключа SubjectPublicKeyInfo / X.509 (RFC 7468).
-#define PEM_BEGIN_PUBLIC_KEY                "-----BEGIN PUBLIC KEY-----"
-/// @brief Конечный маркер открытого ключа SubjectPublicKeyInfo / X.509 (RFC 7468).
-#define PEM_END_PUBLIC_KEY                  "-----END PUBLIC KEY-----"
-
-/// @brief Начальный маркер открытого ключа RSA в формате PKCS#1.
-#define PEM_BEGIN_RSA_PUBLIC_KEY            "-----BEGIN RSA PUBLIC KEY-----"
-/// @brief Конечный маркер открытого ключа RSA в формате PKCS#1.
-#define PEM_END_RSA_PUBLIC_KEY              "-----END RSA PUBLIC KEY-----"
-
-/// @brief Начальный маркер открытого ключа SSH2 (RFC 4716).
-#define PEM_BEGIN_SSH2_PUBLIC_KEY           "---- BEGIN SSH2 PUBLIC KEY ----"
-/// @brief Конечный маркер открытого ключа SSH2 (RFC 4716).
-#define PEM_END_SSH2_PUBLIC_KEY             "---- END SSH2 PUBLIC KEY ----"
-
-/// @}
-
-/// @name Контейнеры подписей и криптографические параметры (PKCS#7, CMS, DH, EC, DSA)
-/// @{
-
-/// @brief Начальный маркер контейнера PKCS#7 (цепочки сертификатов, подписи).
-#define PEM_BEGIN_PKCS7                     "-----BEGIN PKCS7-----"
-/// @brief Конечный маркер контейнера PKCS#7.
-#define PEM_END_PKCS7                       "-----END PKCS7-----"
-
-/// @brief Начальный маркер сообщения CMS (Cryptographic Message Syntax, RFC 7468).
-#define PEM_BEGIN_CMS                       "-----BEGIN CMS-----"
-/// @brief Конечный маркер сообщения CMS (RFC 7468).
-#define PEM_END_CMS                         "-----END CMS-----"
-
-/// @brief Начальный маркер параметров Диффи–Хеллмана (DH Parameters).
-#define PEM_BEGIN_DH_PARAMETERS             "-----BEGIN DH PARAMETERS-----"
-/// @brief Конечный маркер параметров Диффи–Хеллмана (DH Parameters).
-#define PEM_END_DH_PARAMETERS               "-----END DH PARAMETERS-----"
-
-/// @brief Начальный маркер параметров эллиптической кривой (EC Parameters).
-#define PEM_BEGIN_EC_PARAMETERS             "-----BEGIN EC PARAMETERS-----"
-/// @brief Конечный маркер параметров эллиптической кривой (EC Parameters).
-#define PEM_END_EC_PARAMETERS               "-----END EC PARAMETERS-----"
-
-/// @brief Начальный маркер параметров DSA (DSA Parameters).
-#define PEM_BEGIN_DSA_PARAMETERS            "-----BEGIN DSA PARAMETERS-----"
-/// @brief Конечный маркер параметров DSA (DSA Parameters).
-#define PEM_END_DSA_PARAMETERS              "-----END DSA PARAMETERS-----"
-
-/// @}
-
-
 namespace other::crypt::base
 {
-    // ========================================================================
-    //  Прямое преобразование байтов и строки (Binary <-> String)
-    // ========================================================================
+    ///////////////////////////////////////////////////////////////////////
+    ///       ПРЯМОЕ ПРЕОБРАЗОВАНИЕ БАЙТОВ И СТРОКИ (BINARY <-> STRING) ///
+    ///////////////////////////////////////////////////////////////////////
 
     /**
      * @brief Преобразует массив байтов в строку без изменения содержимого (1 к 1).
      * @param [in]  input  Входной массив байтов.
      * @param [out] output Результирующая строка с теми же байтами.
      * @return Всегда `true`.
+     * @note Предыдущее содержимое `output` перезаписывается.
      */
     bool EncodeBinary(const std::vector<uint8_t>& input, std::string& output);
 
@@ -175,13 +41,14 @@ namespace other::crypt::base
      * @param [in]  input  Входная строка.
      * @param [out] output Результирующий массив байтов.
      * @return Всегда `true`.
+     * @note Предыдущее содержимое `output` перезаписывается.
      */
     bool DecodeBinary(const std::string& input, std::vector<uint8_t>& output);
 
 
-    // ========================================================================
-    //  Битовые алгоритмы (RFC 4648 и совместимые)
-    // ========================================================================
+    ///////////////////////////////////////////////////////////////////////
+    ///          БИТОВЫЕ АЛГОРИТМЫ (RFC 4648 И СОВМЕСТИМЫЕ)             ///
+    ///////////////////////////////////////////////////////////////////////
 
     /**
      * @brief Кодирует бинарные данные в Base16 (шестнадцатеричный формат Hex, верхний регистр).
@@ -190,6 +57,7 @@ namespace other::crypt::base
      * @param [in]  input  Входной массив байтов для кодирования.
      * @param [out] output Строка с закодированным результатом в верхнем регистре.
      * @return `true` при успешном кодировании, `false` при ошибке.
+     * @note Предыдущее содержимое `output` перезаписывается; при некорректных параметрах возвращает `false`.
      */
     bool EncodeBase16(const std::vector<uint8_t>& input, std::string& output);
 
@@ -200,6 +68,7 @@ namespace other::crypt::base
      * @param [in]  input  Входная строка в формате Base16.
      * @param [out] output Декодированный массив байтов (очищается при ошибке).
      * @return `true` при успешном декодировании, `false` при недопустимых символах или длине.
+     * @note При ошибке формата или недопустимом символе возвращает `false` без выбрасывания исключений.
      */
     bool DecodeBase16(const std::string& input, std::vector<uint8_t>& output);
 
@@ -210,6 +79,7 @@ namespace other::crypt::base
      * @param [in]  input  Входной массив байтов.
      * @param [out] output Строка с закодированным результатом Base32.
      * @return `true` при успешном кодировании, `false` при ошибке.
+     * @note Предыдущее содержимое `output` перезаписывается; при некорректных параметрах возвращает `false`.
      */
     bool EncodeBase32(const std::vector<uint8_t>& input, std::string& output);
 
@@ -219,6 +89,7 @@ namespace other::crypt::base
      * @param [in]  input  Входная строка Base32.
      * @param [out] output Декодированный массив байтов (очищается при ошибке).
      * @return `true` при успешном декодировании, `false` при ошибке формата.
+     * @note При ошибке формата или недопустимом символе возвращает `false` без выбрасывания исключений.
      */
     bool DecodeBase32(const std::string& input, std::vector<uint8_t>& output);
 
@@ -228,6 +99,7 @@ namespace other::crypt::base
      * @param [in]  input  Входной массив байтов.
      * @param [out] output Строка с закодированным результатом Base32Hex.
      * @return `true` при успешном кодировании, `false` при ошибке.
+     * @note Предыдущее содержимое `output` перезаписывается; при некорректных параметрах возвращает `false`.
      */
     bool EncodeBase32Hex(const std::vector<uint8_t>& input, std::string& output);
 
@@ -237,6 +109,7 @@ namespace other::crypt::base
      * @param [in]  input  Входная строка Base32Hex.
      * @param [out] output Декодированный массив байтов (очищается при ошибке).
      * @return `true` при успешном декодировании, `false` при ошибке формата.
+     * @note При ошибке формата или недопустимом символе возвращает `false` без выбрасывания исключений.
      */
     bool DecodeBase32Hex(const std::string& input, std::vector<uint8_t>& output);
 
@@ -246,6 +119,7 @@ namespace other::crypt::base
      * @param [in]  input  Входной массив байтов.
      * @param [out] output Строка с закодированным результатом Base32 Crockford.
      * @return `true` при успешном кодировании, `false` при ошибке.
+     * @note Предыдущее содержимое `output` перезаписывается; при некорректных параметрах возвращает `false`.
      */
     bool EncodeBase32Crockford(const std::vector<uint8_t>& input, std::string& output);
 
@@ -256,6 +130,7 @@ namespace other::crypt::base
      * @param [in]  input  Входная строка Base32 Crockford.
      * @param [out] output Декодированный массив байтов (очищается при ошибке).
      * @return `true` при успешном декодировании, `false` при ошибке формата.
+     * @note При ошибке формата или недопустимом символе возвращает `false` без выбрасывания исключений.
      */
     bool DecodeBase32Crockford(const std::string& input, std::vector<uint8_t>& output);
 
@@ -266,6 +141,7 @@ namespace other::crypt::base
      * @param [in]  input  Входной массив байтов.
      * @param [out] output Строка с закодированным результатом Base64.
      * @return `true` при успешном кодировании, `false` при ошибке.
+     * @note Предыдущее содержимое `output` перезаписывается; при некорректных параметрах возвращает `false`.
      */
     bool EncodeBase64(const std::vector<uint8_t>& input, std::string& output);
 
@@ -275,6 +151,7 @@ namespace other::crypt::base
      * @param [in]  input  Входная строка Base64.
      * @param [out] output Декодированный массив байтов (очищается при ошибке).
      * @return `true` при успешном декодировании, `false` при ошибке формата.
+     * @note При ошибке формата или недопустимом символе возвращает `false` без выбрасывания исключений.
      */
     bool DecodeBase64(const std::string& input, std::vector<uint8_t>& output);
 
@@ -284,6 +161,7 @@ namespace other::crypt::base
      * @param [in]  input  Входной массив байтов.
      * @param [out] output Строка с закодированным результатом Base64url.
      * @return `true` при успешном кодировании, `false` при ошибке.
+     * @note Предыдущее содержимое `output` перезаписывается; при некорректных параметрах возвращает `false`.
      */
     bool EncodeBase64Url(const std::vector<uint8_t>& input, std::string& output);
 
@@ -292,19 +170,21 @@ namespace other::crypt::base
      * @param [in]  input  Входная строка Base64url.
      * @param [out] output Декодированный массив байтов (очищается при ошибке).
      * @return `true` при успешном декодировании, `false` при ошибке формата.
+     * @note При ошибке формата или недопустимом символе возвращает `false` без выбрасывания исключений.
      */
     bool DecodeBase64Url(const std::string& input, std::vector<uint8_t>& output);
 
 
-    // ========================================================================
-    //  Математические алгоритмы (перевод через BigInt)
-    // ========================================================================
+    ///////////////////////////////////////////////////////////////////////
+    ///         МАТЕМАТИЧЕСКИЕ АЛГОРИТМЫ (ПЕРЕВОД ЧЕРЕЗ BIGINT)         ///
+    ///////////////////////////////////////////////////////////////////////
 
     /**
      * @brief Кодирует бинарные данные в алфавитный Base26 (`A-Z`) через BigInt.
      * @param [in]  input  Входной массив байтов.
      * @param [out] output Строка в кодировке Base26.
      * @return `true` при успешном кодировании, `false` при ошибке.
+     * @note Предыдущее содержимое `output` перезаписывается; при некорректных параметрах возвращает `false`.
      */
     bool EncodeBase26(const std::vector<uint8_t>& input, std::string& output);
 
@@ -313,6 +193,7 @@ namespace other::crypt::base
      * @param [in]  input  Входная строка Base26.
      * @param [out] output Декодированный массив байтов (очищается при ошибке).
      * @return `true` при успешном декодировании, `false` при недопустимых символах.
+     * @note При ошибке формата или недопустимом символе возвращает `false` без выбрасывания исключений.
      */
     bool DecodeBase26(const std::string& input, std::vector<uint8_t>& output);
 
@@ -321,6 +202,7 @@ namespace other::crypt::base
      * @param [in]  input  Входной массив байтов.
      * @param [out] output Строка в кодировке Base36.
      * @return `true` при успешном кодировании, `false` при ошибке.
+     * @note Предыдущее содержимое `output` перезаписывается; при некорректных параметрах возвращает `false`.
      */
     bool EncodeBase36(const std::vector<uint8_t>& input, std::string& output);
 
@@ -329,6 +211,7 @@ namespace other::crypt::base
      * @param [in]  input  Входная строка Base36 (`0-9`, `a-z`/`A-Z`).
      * @param [out] output Декодированный массив байтов (очищается при ошибке).
      * @return `true` при успешном декодировании, `false` при недопустимых символах.
+     * @note При ошибке формата или недопустимом символе возвращает `false` без выбрасывания исключений.
      */
     bool DecodeBase36(const std::string& input, std::vector<uint8_t>& output);
 
@@ -337,6 +220,7 @@ namespace other::crypt::base
      * @param [in]  input  Входной массив байтов.
      * @param [out] output Строка в кодировке Base58 Flickr.
      * @return `true` при успешном кодировании, `false` при ошибке.
+     * @note Предыдущее содержимое `output` перезаписывается; при некорректных параметрах возвращает `false`.
      */
     bool EncodeBase58Flickr(const std::vector<uint8_t>& input, std::string& output);
 
@@ -345,6 +229,7 @@ namespace other::crypt::base
      * @param [in]  input  Входная строка Base58 Flickr.
      * @param [out] output Декодированный массив байтов (очищается при ошибке).
      * @return `true` при успешном декодировании, `false` при недопустимых символах.
+     * @note При ошибке формата или недопустимом символе возвращает `false` без выбрасывания исключений.
      */
     bool DecodeBase58Flickr(const std::string& input, std::vector<uint8_t>& output);
 
@@ -353,6 +238,7 @@ namespace other::crypt::base
      * @param [in]  input  Входной массив байтов.
      * @param [out] output Строка в кодировке Base58 Ripple.
      * @return `true` при успешном кодировании, `false` при ошибке.
+     * @note Предыдущее содержимое `output` перезаписывается; при некорректных параметрах возвращает `false`.
      */
     bool EncodeBase58Ripple(const std::vector<uint8_t>& input, std::string& output);
 
@@ -361,6 +247,7 @@ namespace other::crypt::base
      * @param [in]  input  Входная строка Base58 Ripple.
      * @param [out] output Декодированный массив байтов (очищается при ошибке).
      * @return `true` при успешном декодировании, `false` при недопустимых символах.
+     * @note При ошибке формата или недопустимом символе возвращает `false` без выбрасывания исключений.
      */
     bool DecodeBase58Ripple(const std::string& input, std::vector<uint8_t>& output);
 
@@ -370,6 +257,7 @@ namespace other::crypt::base
      * @param [in]  input  Входной массив байтов.
      * @param [out] output Строка в кодировке Base58 Bitcoin.
      * @return `true` при успешном кодировании, `false` при ошибке.
+     * @note Предыдущее содержимое `output` перезаписывается; при некорректных параметрах возвращает `false`.
      */
     bool EncodeBase58Bitcoin(const std::vector<uint8_t>& input, std::string& output);
 
@@ -378,6 +266,7 @@ namespace other::crypt::base
      * @param [in]  input  Входная строка Base58 Bitcoin.
      * @param [out] output Декодированный массив байтов (очищается при ошибке).
      * @return `true` при успешном декодировании, `false` при недопустимых символах.
+     * @note При ошибке формата или недопустимом символе возвращает `false` без выбрасывания исключений.
      */
     bool DecodeBase58Bitcoin(const std::string& input, std::vector<uint8_t>& output);
 
@@ -386,6 +275,7 @@ namespace other::crypt::base
      * @param [in]  input  Входной массив байтов.
      * @param [out] output Строка в кодировке Base62.
      * @return `true` при успешном кодировании, `false` при ошибке.
+     * @note Предыдущее содержимое `output` перезаписывается; при некорректных параметрах возвращает `false`.
      */
     bool EncodeBase62(const std::vector<uint8_t>& input, std::string& output);
 
@@ -394,6 +284,7 @@ namespace other::crypt::base
      * @param [in]  input  Входная строка Base62.
      * @param [out] output Декодированный массив байтов (очищается при ошибке).
      * @return `true` при успешном декодировании, `false` при недопустимых символах.
+     * @note При ошибке формата или недопустимом символе возвращает `false` без выбрасывания исключений.
      */
     bool DecodeBase62(const std::string& input, std::vector<uint8_t>& output);
 
@@ -402,6 +293,7 @@ namespace other::crypt::base
      * @param [in]  input  Входной массив байтов.
      * @param [out] output Строка в кодировке Base85 Math.
      * @return `true` при успешном кодировании, `false` при ошибке.
+     * @note Предыдущее содержимое `output` перезаписывается; при некорректных параметрах возвращает `false`.
      */
     bool EncodeBase85Math(const std::vector<uint8_t>& input, std::string& output);
 
@@ -410,19 +302,21 @@ namespace other::crypt::base
      * @param [in]  input  Входная строка Base85 Math.
      * @param [out] output Декодированный массив байтов (очищается при ошибке).
      * @return `true` при успешном декодировании, `false` при недопустимых символах.
+     * @note При ошибке формата или недопустимом символе возвращает `false` без выбрасывания исключений.
      */
     bool DecodeBase85Math(const std::string& input, std::vector<uint8_t>& output);
 
 
-    // ========================================================================
-    //  Блочные и специализированные алгоритмы (QR, Z85, ASCII85, PDF)
-    // ========================================================================
+    ///////////////////////////////////////////////////////////////////////
+    ///    БЛОЧНЫЕ И СПЕЦИАЛИЗИРОВАННЫЕ АЛГОРИТМЫ (QR, Z85, ASCII85)    ///
+    ///////////////////////////////////////////////////////////////////////
 
     /**
      * @brief Кодирует бинарные данные в Base45 (RFC 9285, используется в QR-кодах).
      * @param [in]  input  Входной массив байтов.
      * @param [out] output Строка в кодировке Base45.
      * @return `true` при успешном кодировании, `false` при ошибке.
+     * @note Предыдущее содержимое `output` перезаписывается; при некорректных параметрах возвращает `false`.
      */
     bool EncodeBase45(const std::vector<uint8_t>& input, std::string& output);
 
@@ -431,6 +325,7 @@ namespace other::crypt::base
      * @param [in]  input  Входная строка Base45.
      * @param [out] output Декодированный массив байтов (очищается при ошибке).
      * @return `true` при успешном декодировании, `false` при ошибке формата или переполнении блока.
+     * @note При ошибке формата или недопустимом символе возвращает `false` без выбрасывания исключений.
      */
     bool DecodeBase45(const std::string& input, std::vector<uint8_t>& output);
 
@@ -439,6 +334,7 @@ namespace other::crypt::base
      * @param [in]  input  Входной массив байтов.
      * @param [out] output Строка в кодировке Z85.
      * @return `true` при успешном кодировании, `false` при ошибке.
+     * @note Предыдущее содержимое `output` перезаписывается; при некорректных параметрах возвращает `false`.
      */
     bool EncodeBase85Z85(const std::vector<uint8_t>& input, std::string& output);
 
@@ -447,6 +343,7 @@ namespace other::crypt::base
      * @param [in]  input  Входная строка Z85.
      * @param [out] output Декодированный массив байтов (очищается при ошибке).
      * @return `true` при успешном декодировании, `false` при ошибке формата.
+     * @note При ошибке формата или недопустимом символе возвращает `false` без выбрасывания исключений.
      */
     bool DecodeBase85Z85(const std::string& input, std::vector<uint8_t>& output);
 
@@ -455,6 +352,7 @@ namespace other::crypt::base
      * @param [in]  input  Входной массив байтов.
      * @param [out] output Строка в кодировке ASCII85.
      * @return `true` при успешном кодировании, `false` при ошибке.
+     * @note Предыдущее содержимое `output` перезаписывается; при некорректных параметрах возвращает `false`.
      */
     bool EncodeBase85Ascii85(const std::vector<uint8_t>& input, std::string& output);
 
@@ -463,6 +361,7 @@ namespace other::crypt::base
      * @param [in]  input  Входная строка ASCII85.
      * @param [out] output Декодированный массив байтов (очищается при ошибке).
      * @return `true` при успешном декодировании, `false` при ошибке формата.
+     * @note При ошибке формата или недопустимом символе возвращает `false` без выбрасывания исключений.
      */
     bool DecodeBase85Ascii85(const std::string& input, std::vector<uint8_t>& output);
 
@@ -471,6 +370,7 @@ namespace other::crypt::base
      * @param [in]  input  Входной массив байтов.
      * @param [out] output Строка в формате `<~...~>`.
      * @return `true` при успешном кодировании, `false` при ошибке.
+     * @note Предыдущее содержимое `output` перезаписывается; при некорректных параметрах возвращает `false`.
      */
     bool EncodeBase85Pdf(const std::vector<uint8_t>& input, std::string& output);
 
@@ -480,13 +380,14 @@ namespace other::crypt::base
      * @param [in]  input  Входная строка PDF ASCII85.
      * @param [out] output Декодированный массив байтов (очищается при ошибке).
      * @return `true` при успешном декодировании, `false` при ошибке маркеров или данных.
+     * @note При ошибке формата или недопустимом символе возвращает `false` без выбрасывания исключений.
      */
     bool DecodeBase85Pdf(const std::string& input, std::vector<uint8_t>& output);
 
 
-    // ========================================================================
-    //  Кодирование и декодирование PEM-блоков (сертификаты, ключи, CSR, CRL)
-    // ========================================================================
+    ///////////////////////////////////////////////////////////////////////
+    ///      КОДИРОВАНИЕ И ДЕКОДИРОВАНИЕ PEM-БЛОКОВ (RFC 7468)          ///
+    ///////////////////////////////////////////////////////////////////////
 
     /**
      * @brief Кодирует бинарные данные (обычно DER) в текстовый формат PEM (Base64 с маркерами).
@@ -499,12 +400,9 @@ namespace other::crypt::base
      * @param [in]  endMarker   Конечный маркер (например, `PEM_END_CERTIFICATE`).
      * @param [in]  lineLength  Максимальная длина строки Base64 (по стандарту RFC 7468 — `64`; `0` — без переносов).
      * @return `true` при успешном формировании PEM, `false` если маркеры пустые или не удалось кодирование.
+     * @note Предыдущее содержимое `output` перезаписывается; при некорректных параметрах возвращает `false`.
      */
-    bool EncodePem(const std::vector<uint8_t>& derInput,
-                   std::string& pemOutput,
-                   const std::string& beginMarker,
-                   const std::string& endMarker,
-                   size_t lineLength = 64);
+    bool EncodePem(const std::vector<uint8_t>& derInput, std::string& pemOutput, const std::string& beginMarker, const std::string& endMarker, size_t lineLength = 64);
 
     /**
      * @brief Извлекает и декодирует бинарные данные (DER) из текстового блока PEM.
@@ -515,11 +413,100 @@ namespace other::crypt::base
      * @param [in]  beginMarker Ожидаемый начальный маркер (например, `PEM_BEGIN_CERTIFICATE`).
      * @param [in]  endMarker   Ожидаемый конечный маркер (например, `PEM_END_CERTIFICATE`).
      * @return `true` при успешном декодировании, `false` если маркеры не найдены или Base64 некорректен.
+     * @note При ошибке формата или недопустимом символе возвращает `false` без выбрасывания исключений.
      */
-    bool DecodePem(const std::string& pemInput,
-                   std::vector<uint8_t>& derOutput,
-                   const std::string& beginMarker,
-                   const std::string& endMarker);
+    bool DecodePem(const std::string& pemInput, std::vector<uint8_t>& derOutput, const std::string& beginMarker, const std::string& endMarker);
+
+    namespace PEM
+    {
+        ///////////////////////////////////////////////////////////////////////////
+        ///    СТРОКОВЫЕ МАКРОСЫ PEM-ЗАГОЛОВКОВ И ФУТЕРОВ (RFC 7468 / OPENSSH)  ///
+        ///////////////////////////////////////////////////////////////////////////
+
+        /// @brief Маркер стандартного сертификата X.509 (RFC 7468).
+        const std::string PEM_BEGIN_CERTIFICATE                 = "-----BEGIN CERTIFICATE-----";
+        const std::string PEM_END_CERTIFICATE                   = "-----END CERTIFICATE-----";
+
+        /// @brief Маркер сертификата X.509 (устаревший вариант OpenSSL).
+        const std::string PEM_BEGIN_X509_CERTIFICATE            = "-----BEGIN X509 CERTIFICATE-----";
+        const std::string PEM_END_X509_CERTIFICATE              = "-----END X509 CERTIFICATE-----";
+
+        /// @brief Маркер доверенного сертификата X.509 с метаданными OpenSSL.
+        const std::string PEM_BEGIN_TRUSTED_CERTIFICATE         = "-----BEGIN TRUSTED CERTIFICATE-----";
+        const std::string PEM_END_TRUSTED_CERTIFICATE           = "-----END TRUSTED CERTIFICATE-----";
+
+        /// @brief Маркер атрибутного сертификата X.509 (RFC 5755 / RFC 7468).
+        const std::string PEM_BEGIN_ATTRIBUTE_CERTIFICATE       = "-----BEGIN ATTRIBUTE CERTIFICATE-----";
+        const std::string PEM_END_ATTRIBUTE_CERTIFICATE         = "-----END ATTRIBUTE CERTIFICATE-----";
+
+        /// @brief Маркер запроса на подпись сертификата PKCS#10 / CSR (RFC 7468).
+        const std::string PEM_BEGIN_CERTIFICATE_REQUEST         = "-----BEGIN CERTIFICATE REQUEST-----";
+        const std::string PEM_END_CERTIFICATE_REQUEST           = "-----END CERTIFICATE REQUEST-----";
+
+        /// @brief Маркер CSR (устаревший вариант Microsoft / OpenSSL).
+        const std::string PEM_BEGIN_NEW_CERTIFICATE_REQUEST     = "-----BEGIN NEW CERTIFICATE REQUEST-----";
+        const std::string PEM_END_NEW_CERTIFICATE_REQUEST       = "-----END NEW CERTIFICATE REQUEST-----";
+
+        /// @brief Маркер списка отозванных сертификатов X.509 CRL (RFC 7468).
+        const std::string PEM_BEGIN_X509_CRL                    = "-----BEGIN X509 CRL-----";
+        const std::string PEM_END_X509_CRL                      = "-----END X509 CRL-----";
+
+        /// @brief Маркер незашифрованного закрытого ключа PKCS#8 (RFC 7468).
+        const std::string PEM_BEGIN_PRIVATE_KEY                 = "-----BEGIN PRIVATE KEY-----";
+        const std::string PEM_END_PRIVATE_KEY                   = "-----END PRIVATE KEY-----";
+
+        /// @brief Маркер зашифрованного закрытого ключа PKCS#8 (RFC 7468).
+        const std::string PEM_BEGIN_ENCRYPTED_PRIVATE_KEY       = "-----BEGIN ENCRYPTED PRIVATE KEY-----";
+        const std::string PEM_END_ENCRYPTED_PRIVATE_KEY         = "-----END ENCRYPTED PRIVATE KEY-----";
+
+        /// @brief Маркер закрытого ключа RSA в формате PKCS#1.
+        const std::string PEM_BEGIN_RSA_PRIVATE_KEY             = "-----BEGIN RSA PRIVATE KEY-----";
+        const std::string PEM_END_RSA_PRIVATE_KEY               = "-----END RSA PRIVATE KEY-----";
+
+        /// @brief Маркер закрытого ключа эллиптической кривой (SEC1 / RFC 5915).
+        const std::string PEM_BEGIN_EC_PRIVATE_KEY              = "-----BEGIN EC PRIVATE KEY-----";
+        const std::string PEM_END_EC_PRIVATE_KEY                = "-----END EC PRIVATE KEY-----";
+
+        /// @brief Маркер закрытого ключа DSA (OpenSSL).
+        const std::string PEM_BEGIN_DSA_PRIVATE_KEY             = "-----BEGIN DSA PRIVATE KEY-----";
+        const std::string PEM_END_DSA_PRIVATE_KEY               = "-----END DSA PRIVATE KEY-----";
+
+        /// @brief Маркер закрытого ключа в формате OpenSSH.
+        const std::string PEM_BEGIN_OPENSSH_PRIVATE_KEY         = "-----BEGIN OPENSSH PRIVATE KEY-----";
+        const std::string PEM_END_OPENSSH_PRIVATE_KEY           = "-----END OPENSSH PRIVATE KEY-----";
+
+        /// @brief Маркер открытого ключа SubjectPublicKeyInfo / X.509 (RFC 7468).
+        const std::string PEM_BEGIN_PUBLIC_KEY                  = "-----BEGIN PUBLIC KEY-----";
+        const std::string PEM_END_PUBLIC_KEY                    = "-----END PUBLIC KEY-----";
+
+        /// @brief Маркер открытого ключа RSA в формате PKCS#1.
+        const std::string PEM_BEGIN_RSA_PUBLIC_KEY              = "-----BEGIN RSA PUBLIC KEY-----";
+        const std::string PEM_END_RSA_PUBLIC_KEY                = "-----END RSA PUBLIC KEY-----";
+
+        /// @brief Маркер открытого ключа SSH2 (RFC 4716).
+        const std::string PEM_BEGIN_SSH2_PUBLIC_KEY             = "---- BEGIN SSH2 PUBLIC KEY ----";
+        const std::string PEM_END_SSH2_PUBLIC_KEY               = "---- END SSH2 PUBLIC KEY ----";
+
+        /// @brief Маркер контейнера PKCS#7 (цепочки сертификатов, подписи).
+        const std::string PEM_BEGIN_PKCS7                       = "-----BEGIN PKCS7-----";
+        const std::string PEM_END_PKCS7                         = "-----END PKCS7-----";
+
+        /// @brief Маркер сообщения CMS (Cryptographic Message Syntax, RFC 7468).
+        const std::string PEM_BEGIN_CMS                         = "-----BEGIN CMS-----";
+        const std::string PEM_END_CMS                           = "-----END CMS-----";
+
+        /// @brief Маркер параметров Диффи–Хеллмана (DH Parameters).
+        const std::string PEM_BEGIN_DH_PARAMETERS               = "-----BEGIN DH PARAMETERS-----";
+        const std::string PEM_END_DH_PARAMETERS                 = "-----END DH PARAMETERS-----";
+
+        /// @brief Маркер параметров эллиптической кривой (EC Parameters).
+        const std::string PEM_BEGIN_EC_PARAMETERS               = "-----BEGIN EC PARAMETERS-----";
+        const std::string PEM_END_EC_PARAMETERS                 = "-----END EC PARAMETERS-----";
+
+        /// @brief Маркер параметров DSA (DSA Parameters).
+        const std::string PEM_BEGIN_DSA_PARAMETERS              = "-----BEGIN DSA PARAMETERS-----";
+        const std::string PEM_END_DSA_PARAMETERS                = "-----END DSA PARAMETERS-----";
+    }
 }
 
 #endif // LIBOTHER_CRYPT_BASE_H

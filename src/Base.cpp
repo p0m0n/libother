@@ -92,7 +92,6 @@ namespace other::crypt
         return true;
     }
 
-
     // ========================================================================
     //  Битовые алгоритмы (RFC 4648 и совместимые)
     // ========================================================================
@@ -262,7 +261,7 @@ namespace other::crypt
     // ========================================================================
     //  Блочные и специализированные алгоритмы (QR, Z85, ASCII85, PDF)
     // ========================================================================
-
+	
     bool base::EncodeBase45(const std::vector<uint8_t>& input, std::string& output)
     {
         // Кодируем входные данные блоками по 2 байта -> 3 символа по стандарту RFC 9285 (Base45).
@@ -341,9 +340,7 @@ namespace other::crypt
         }
 
         // Если присутствует непарный маркер, перекрывающийся "<~>" или мусор за пределами маркеров — отклоняем.
-        if (hasOpen || hasClose ||
-            cleanInput.find("<~") != std::string_view::npos ||
-            cleanInput.find("~>") != std::string_view::npos)
+        if (hasOpen || hasClose || cleanInput.find("<~") != std::string_view::npos || cleanInput.find("~>") != std::string_view::npos)
         {
             output.clear();
             return false;
@@ -357,12 +354,8 @@ namespace other::crypt
     // ========================================================================
     //  Кодирование и декодирование PEM-блоков (сертификаты, ключи, CSR, CRL)
     // ========================================================================
-
-    bool base::EncodePem(const std::vector<uint8_t>& derInput,
-                         std::string& pemOutput,
-                         const std::string& beginMarker,
-                         const std::string& endMarker,
-                         size_t lineLength)
+	
+    bool base::EncodePem(const std::vector<uint8_t>& derInput, std::string& pemOutput, const std::string& beginMarker, const std::string& endMarker, size_t lineLength)
     {
         // Проверяем, что оба маркера PEM заданы и не пустые.
         if (beginMarker.empty() || endMarker.empty())
@@ -381,9 +374,7 @@ namespace other::crypt
 
         // Очищаем выходную строку и оцениваем итоговый размер с учётом маркеров и переносов строк.
         pemOutput.clear();
-        const size_t newlineCount = (lineLength > 0 && !b64.empty())
-            ? ((b64.size() + lineLength - 1) / lineLength)
-            : (b64.empty() ? 0 : 1);
+        const size_t newlineCount = (lineLength > 0 && !b64.empty()) ? ((b64.size() + lineLength - 1) / lineLength) : (b64.empty() ? 0 : 1);
         pemOutput.reserve(beginMarker.size() + endMarker.size() + b64.size() + newlineCount + 4);
 
         // Записываем заголовочный маркер PEM и перенос строки.
@@ -418,10 +409,7 @@ namespace other::crypt
         return true;
     }
 
-    bool base::DecodePem(const std::string& pemInput,
-                         std::vector<uint8_t>& derOutput,
-                         const std::string& beginMarker,
-                         const std::string& endMarker)
+    bool base::DecodePem(const std::string& pemInput, std::vector<uint8_t>& derOutput, const std::string& beginMarker, const std::string& endMarker)
     {
         // Проверяем, что маркеры не пустые.
         if (beginMarker.empty() || endMarker.empty())

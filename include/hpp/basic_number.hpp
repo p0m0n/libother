@@ -42,9 +42,18 @@
 #include <type_traits>      // std::is_arithmetic_v, std::is_integral_v, std::is_floating_point_v
 
 
+#ifdef min
+#  undef min
+#endif
+#ifdef max
+#  undef max
+#endif
+
+
 namespace other::hpp
 {
     /**
+     * @class basic_number
      * @brief Универсальный шаблон-обёртка для арифметических типов данных (кроме `bool`).
      *
      * @tparam T Базовый арифметический тип (целые числа или числа с плавающей точкой: `int`, `float`, `uint64_t` и т.д., исключая `bool`).
@@ -67,13 +76,6 @@ namespace other::hpp
      *   включая числовой вывод/ввод для 8-битных типов `int8_t`/`uint8_t`.
      */
 
-#ifdef min
-#  undef min
-#endif
-#ifdef max
-#  undef max
-#endif
-
     template <typename T>
     class basic_number
     {
@@ -88,6 +90,10 @@ namespace other::hpp
         value_type _value{};                   ///< Хранимое числовое значение.
 
     public:
+        ///////////////////////////////////////////////////////////////////////
+        ///            КОНСТРУКТОРЫ, ФАБРИКА И ДЕСТРУКТОР                   ///
+        ///////////////////////////////////////////////////////////////////////
+
         /**
          * @brief Конструктор по умолчанию и конструктор инициализации значением.
          * @param [in] value Начальное значение (по умолчанию `0`).
@@ -153,6 +159,10 @@ namespace other::hpp
          * @brief Деструктор по умолчанию.
          */
         ~basic_number() = default;
+
+        ///////////////////////////////////////////////////////////////////////
+        ///           ДОСТУП К ЗНАЧЕНИЮ, БАЙТАМ И ФОРМАТИРОВАНИЕ            ///
+        ///////////////////////////////////////////////////////////////////////
 
         /**
          * @brief Возвращает текущее числовое значение.
@@ -321,6 +331,10 @@ namespace other::hpp
             }
         }
 
+        ///////////////////////////////////////////////////////////////////////
+        ///            ХЕШИРОВАНИЕ, СРАВНЕНИЕ И СЕРИАЛИЗАЦИЯ                ///
+        ///////////////////////////////////////////////////////////////////////
+
         /**
          * @brief Вычисляет хеш-код текущего значения.
          * @return Хеш в формате `std::size_t`.
@@ -391,12 +405,32 @@ namespace other::hpp
             _value = std::bit_cast<value_type>(raw);
         }
 
-        //////////////////////////////////////////////////////////////////////
-        ///                   Арифметические операторы                     ///
-        //////////////////////////////////////////////////////////////////////
+        ///////////////////////////////////////////////////////////////////////
+        ///                    АРИФМЕТИЧЕСКИЕ ОПЕРАТОРЫ                     ///
+        ///////////////////////////////////////////////////////////////////////
 
+        /**
+         * @brief Возвращает сумму текущего числа и `other`.
+         * @param [in] other Правый операнд сложения.
+         * @return Новый объект `basic_number` с результатом сложения.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
         basic_type operator+(const basic_type& other) const noexcept { return basic_type(static_cast<value_type>(_value + other._value)); }
+
+        /**
+         * @brief Возвращает разность текущего числа и `other`.
+         * @param [in] other Вычитаемый операнд.
+         * @return Новый объект `basic_number` с результатом вычитания.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
         basic_type operator-(const basic_type& other) const noexcept { return basic_type(static_cast<value_type>(_value - other._value)); }
+
+        /**
+         * @brief Возвращает произведение текущего числа и `other`.
+         * @param [in] other Множитель.
+         * @return Новый объект `basic_number` с результатом умножения.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
         basic_type operator*(const basic_type& other) const noexcept { return basic_type(static_cast<value_type>(_value * other._value)); }
 
         /**
@@ -448,12 +482,32 @@ namespace other::hpp
             }
         }
 
-        //////////////////////////////////////////////////////////////////////
-        ///           Арифметические операторы с присваиванием             ///
-        //////////////////////////////////////////////////////////////////////
+        ///////////////////////////////////////////////////////////////////////
+        ///           АРИФМЕТИЧЕСКИЕ ОПЕРАТОРЫ С ПРИСВАИВАНИЕМ              ///
+        ///////////////////////////////////////////////////////////////////////
 
+        /**
+         * @brief Прибавляет `other` к текущему значению.
+         * @param [in] other Прибавляемое значение.
+         * @return Ссылка на `*this`.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
         basic_type& operator+=(const basic_type& other) noexcept { _value = static_cast<value_type>(_value + other._value); return *this; }
+
+        /**
+         * @brief Вычитает `other` из текущего значения.
+         * @param [in] other Вычитаемое значение.
+         * @return Ссылка на `*this`.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
         basic_type& operator-=(const basic_type& other) noexcept { _value = static_cast<value_type>(_value - other._value); return *this; }
+
+        /**
+         * @brief Умножает текущее значение на `other`.
+         * @param [in] other Множитель.
+         * @return Ссылка на `*this`.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
         basic_type& operator*=(const basic_type& other) noexcept { _value = static_cast<value_type>(_value * other._value); return *this; }
 
         /**
@@ -507,6 +561,12 @@ namespace other::hpp
             return *this;
         }
 
+        /**
+         * @brief Оператор копирующего присваивания.
+         * @param [in] other Исходный объект `basic_number`.
+         * @return Ссылка на `*this`.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
         basic_type& operator=(const basic_type& other) noexcept
         {
             if (this != &other)
@@ -516,6 +576,12 @@ namespace other::hpp
             return *this;
         }
 
+        /**
+         * @brief Оператор перемещающего присваивания: копирует значение и обнуляет `other`.
+         * @param [in,out] other Перемещаемый объект `basic_number` (после вызова обнуляется).
+         * @return Ссылка на `*this`.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
         basic_type& operator=(basic_type&& other) noexcept
         {
             if (this != &other)
@@ -526,21 +592,68 @@ namespace other::hpp
             return *this;
         }
 
-        //////////////////////////////////////////////////////////////////////
-        ///                     Операторы сравнения                        ///
-        //////////////////////////////////////////////////////////////////////
+        ///////////////////////////////////////////////////////////////////////
+        ///                      ОПЕРАТОРЫ СРАВНЕНИЯ                        ///
+        ///////////////////////////////////////////////////////////////////////
 
+        /**
+         * @brief Проверяет равенство значений.
+         * @param [in] other Правый операнд сравнения.
+         * @return `true`, если значения равны; иначе `false`.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
         bool operator==(const basic_type& other) const noexcept { return _value == other._value; }
+
+        /**
+         * @brief Проверяет неравенство значений.
+         * @param [in] other Правый операнд сравнения.
+         * @return `true`, если значения различаются; иначе `false`.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
         bool operator!=(const basic_type& other) const noexcept { return _value != other._value; }
+
+        /**
+         * @brief Проверяет, меньше ли текущее значение, чем `other`.
+         * @param [in] other Правый операнд сравнения.
+         * @return `true`, если `_value < other._value`; иначе `false`.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
         bool operator<(const basic_type& other)  const noexcept { return _value < other._value; }
+
+        /**
+         * @brief Проверяет, больше ли текущее значение, чем `other`.
+         * @param [in] other Правый операнд сравнения.
+         * @return `true`, если `_value > other._value`; иначе `false`.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
         bool operator>(const basic_type& other)  const noexcept { return _value > other._value; }
+
+        /**
+         * @brief Проверяет, меньше ли или равно текущее значение `other`.
+         * @param [in] other Правый операнд сравнения.
+         * @return `true`, если `_value <= other._value`; иначе `false`.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
         bool operator<=(const basic_type& other) const noexcept { return _value <= other._value; }
+
+        /**
+         * @brief Проверяет, больше ли или равно текущее значение `other`.
+         * @param [in] other Правый операнд сравнения.
+         * @return `true`, если `_value >= other._value`; иначе `false`.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
         bool operator>=(const basic_type& other) const noexcept { return _value >= other._value; }
 
-        //////////////////////////////////////////////////////////////////////
-        ///    Побитовые операторы (только для целых чисел)                ///
-        //////////////////////////////////////////////////////////////////////
+        ///////////////////////////////////////////////////////////////////////
+        ///        ПОБИТОВЫЕ ОПЕРАТОРЫ (ТОЛЬКО ДЛЯ ЦЕЛЫХ ЧИСЕЛ)             ///
+        ///////////////////////////////////////////////////////////////////////
 
+        /**
+         * @brief Выполняет побитовое И (`&`) с `other`.
+         * @param [in] other Правый операнд.
+         * @return Результат побитового И.
+         * @throws std::runtime_error Если `value_type` не является целочисленным типом.
+         */
         basic_type operator&(const basic_type& other) const
         {
             if constexpr (std::is_integral_v<value_type>)
@@ -549,6 +662,12 @@ namespace other::hpp
                 throw std::runtime_error("Bitwise operations are only available for integers");
         }
 
+        /**
+         * @brief Выполняет побитовое ИЛИ (`|`) с `other`.
+         * @param [in] other Правый операнд.
+         * @return Результат побитового ИЛИ.
+         * @throws std::runtime_error Если `value_type` не является целочисленным типом.
+         */
         basic_type operator|(const basic_type& other) const
         {
             if constexpr (std::is_integral_v<value_type>)
@@ -557,6 +676,12 @@ namespace other::hpp
                 throw std::runtime_error("Bitwise operations are only available for integers");
         }
 
+        /**
+         * @brief Выполняет побитовое исключающее ИЛИ (`^`) с `other`.
+         * @param [in] other Правый операнд.
+         * @return Результат побитового XOR.
+         * @throws std::runtime_error Если `value_type` не является целочисленным типом.
+         */
         basic_type operator^(const basic_type& other) const
         {
             if constexpr (std::is_integral_v<value_type>)
@@ -565,6 +690,11 @@ namespace other::hpp
                 throw std::runtime_error("Bitwise operations are only available for integers");
         }
 
+        /**
+         * @brief Выполняет побитовую инверсию (`~`) значения.
+         * @return Инвертированное значение.
+         * @throws std::runtime_error Если `value_type` не является целочисленным типом.
+         */
         basic_type operator~() const
         {
             if constexpr (std::is_integral_v<value_type>)
@@ -617,10 +747,16 @@ namespace other::hpp
             }
         }
 
-        //////////////////////////////////////////////////////////////////////
-        ///  Побитовые операторы с присваиванием (только для целых чисел)  ///
-        //////////////////////////////////////////////////////////////////////
+        ///////////////////////////////////////////////////////////////////////
+        ///  ПОБИТОВЫЕ ОПЕРАТОРЫ С ПРИСВАИВАНИЕМ (ТОЛЬКО ДЛЯ ЦЕЛЫХ ЧИСЕЛ)   ///
+        ///////////////////////////////////////////////////////////////////////
 
+        /**
+         * @brief Выполняет побитовое И с присваиванием (`&=`).
+         * @param [in] other Правый операнд.
+         * @return Ссылка на `*this`.
+         * @throws std::runtime_error Если `value_type` не является целочисленным типом.
+         */
         basic_type& operator&=(const basic_type& other)
         {
             if constexpr (std::is_integral_v<value_type>)
@@ -630,6 +766,12 @@ namespace other::hpp
             return *this;
         }
 
+        /**
+         * @brief Выполняет побитовое ИЛИ с присваиванием (`|=`).
+         * @param [in] other Правый операнд.
+         * @return Ссылка на `*this`.
+         * @throws std::runtime_error Если `value_type` не является целочисленным типом.
+         */
         basic_type& operator|=(const basic_type& other)
         {
             if constexpr (std::is_integral_v<value_type>)
@@ -639,6 +781,12 @@ namespace other::hpp
             return *this;
         }
 
+        /**
+         * @brief Выполняет побитовое XOR с присваиванием (`^=`).
+         * @param [in] other Правый операнд.
+         * @return Ссылка на `*this`.
+         * @throws std::runtime_error Если `value_type` не является целочисленным типом.
+         */
         basic_type& operator^=(const basic_type& other)
         {
             if constexpr (std::is_integral_v<value_type>)
@@ -694,9 +842,9 @@ namespace other::hpp
             return *this;
         }
 
-        //////////////////////////////////////////////////////////////////////
-        ///                    Логические операторы                        ///
-        //////////////////////////////////////////////////////////////////////
+        ///////////////////////////////////////////////////////////////////////
+        ///                     ЛОГИЧЕСКИЕ ОПЕРАТОРЫ                        ///
+        ///////////////////////////////////////////////////////////////////////
 
         /**
          * @brief Явное приведение к `bool` (сохраняет встроенную short-circuit семантику `&&` и `||`).
@@ -711,13 +859,36 @@ namespace other::hpp
          */
         bool operator!() const noexcept { return _value == static_cast<value_type>(0); }
 
-        //////////////////////////////////////////////////////////////////////
-        ///                    Инкремент и декремент                       ///
-        //////////////////////////////////////////////////////////////////////
+        ///////////////////////////////////////////////////////////////////////
+        ///            ИНКРЕМЕНТ, ДЕКРЕМЕНТ И ПРИВЕДЕНИЕ ТИПА               ///
+        ///////////////////////////////////////////////////////////////////////
 
+        /**
+         * @brief Префиксный инкремент (`++x`).
+         * @return Ссылка на увеличенный текущий объект.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
         basic_type& operator++() noexcept { ++_value; return *this; }
+
+        /**
+         * @brief Постфиксный инкремент (`x++`).
+         * @return Копия объекта до увеличения.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
         basic_type operator++(int) noexcept { basic_type temp = *this; ++_value; return temp; }
+
+        /**
+         * @brief Префиксный декремент (`--x`).
+         * @return Ссылка на уменьшенный текущий объект.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
         basic_type& operator--() noexcept { --_value; return *this; }
+
+        /**
+         * @brief Постфиксный декремент (`x--`).
+         * @return Копия объекта до уменьшения.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
         basic_type operator--(int) noexcept { basic_type temp = *this; --_value; return temp; }
 
         /**
@@ -726,9 +897,9 @@ namespace other::hpp
          */
         explicit operator value_type() const noexcept { return _value; }
 
-        //////////////////////////////////////////////////////////////////////
-        ///           Операторы ввода и вывода в потоки                    ///
-        //////////////////////////////////////////////////////////////////////
+        ///////////////////////////////////////////////////////////////////////
+        ///              ОПЕРАТОРЫ ВВОДА И ВЫВОДА В ПОТОКИ                  ///
+        ///////////////////////////////////////////////////////////////////////
 
         /**
          * @brief Выводит число в поток (8-битные `int8_t`/`uint8_t` выводятся как числа, а не ASCII-символы).

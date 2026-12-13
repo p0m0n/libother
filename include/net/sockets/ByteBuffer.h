@@ -125,6 +125,9 @@ namespace other::net::sockets
         void ThrowOutOfBounds(size_t offset, size_t requested) const;
 
     public:
+        ///////////////////////////////////////////////////////////////////////
+        ///       КОНСТАНТЫ, КОНСТРУКТОРЫ, ПЕРЕМЕЩЕНИЕ И ДЕСТРУКТОР         ///
+        ///////////////////////////////////////////////////////////////////////
         /** @brief Начальная зарезервированная ёмкость буфера по умолчанию (4 КБ). */
         static constexpr size_t DefaultCapacity = 4096;
 
@@ -155,15 +158,17 @@ namespace other::net::sockets
         ByteBuffer(const uint8_t* data, size_t size, ByteOrder order = ByteOrder::LittleEndian);
         /**
          * @brief Конструктор копирования: создаёт независимую копию данных, курсоров и битовых буферов.
+         * @param [in] other Исходный буфер для копирования.
          * @throws std::bad_alloc При нехватке памяти для копирования внутреннего вектора.
          */
-        ByteBuffer(const ByteBuffer&) = default;
+        ByteBuffer(const ByteBuffer& other) = default;
         /**
          * @brief Оператор копирующего присваивания.
+         * @param [in] other Исходный буфер для копирования.
          * @return Ссылка на текущий объект (`*this`).
          * @throws std::bad_alloc При нехватке памяти для копирования внутреннего вектора.
          */
-        ByteBuffer& operator=(const ByteBuffer&) = default;
+        ByteBuffer& operator=(const ByteBuffer& other) = default;
         /**
          * @brief Конструктор перемещения: переносит буфер за O(1) и обнуляет исходный объект.
          * @param [in,out] other Исходный буфер (после перемещения становится пустым).
@@ -551,8 +556,12 @@ namespace other::net::sockets
         //////////////////////////////////////////////////////////////////////
         ///              ПОТОКОВЫЕ ОПЕРАТОРЫ ЗАПИСИ                        ///
         //////////////////////////////////////////////////////////////////////
-        /** @brief Запрещает неявную запись произвольных указателей через приведение к `bool`. */
-        ByteBuffer& operator<<(const void*) = delete;
+        /**
+         * @brief Запрещает неявную запись произвольных указателей через приведение к `bool`.
+         * @param [in] ptr Произвольный указатель (вызов запрещён на этапе компиляции).
+         * @return Удалённая перегрузка.
+         */
+        ByteBuffer& operator<<(const void* ptr) = delete;
         /**
          * @brief Записывает `bool` (1 байт: `1` или `0`).
          * @param [in] value Записываемое значение.

@@ -176,12 +176,14 @@ namespace other::detail
      * @brief Безопасно вычисляет количество элементов статического C-массива на этапе компиляции.
      * @tparam T Тип элементов массива.
      * @tparam N Количество элементов в массиве.
+     * @param [in] arr Ссылка на статический C-массив фиксированного размера.
      * @return Количество элементов массива `N`.
-     * @note Отклоняет указатели на этапе компиляции, предотвращая ошибки деградации массива в указатель.
+     * @note Отклоняет указатели на этапе компиляции, предотвращая ошибки деградации массива в указатель. Гарантированно `noexcept`.
      */
     template <typename T, std::size_t N>
-    constexpr std::size_t ArraySize(const T (&)[N]) noexcept
+    constexpr std::size_t ArraySize(const T (&arr)[N]) noexcept
     {
+        static_cast<void>(arr);
         return N;
     }
 }

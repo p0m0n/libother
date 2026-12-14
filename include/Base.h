@@ -424,88 +424,88 @@ namespace other::crypt::base
         ///////////////////////////////////////////////////////////////////////////
 
         /// @brief Маркер стандартного сертификата X.509 (RFC 7468).
-        const std::string PEM_BEGIN_CERTIFICATE                 = "-----BEGIN CERTIFICATE-----";
-        const std::string PEM_END_CERTIFICATE                   = "-----END CERTIFICATE-----";
+        inline const std::string PEM_BEGIN_CERTIFICATE                 = "-----BEGIN CERTIFICATE-----";
+        inline const std::string PEM_END_CERTIFICATE                   = "-----END CERTIFICATE-----";
 
         /// @brief Маркер сертификата X.509 (устаревший вариант OpenSSL).
-        const std::string PEM_BEGIN_X509_CERTIFICATE            = "-----BEGIN X509 CERTIFICATE-----";
-        const std::string PEM_END_X509_CERTIFICATE              = "-----END X509 CERTIFICATE-----";
+        inline const std::string PEM_BEGIN_X509_CERTIFICATE            = "-----BEGIN X509 CERTIFICATE-----";
+        inline const std::string PEM_END_X509_CERTIFICATE              = "-----END X509 CERTIFICATE-----";
 
         /// @brief Маркер доверенного сертификата X.509 с метаданными OpenSSL.
-        const std::string PEM_BEGIN_TRUSTED_CERTIFICATE         = "-----BEGIN TRUSTED CERTIFICATE-----";
-        const std::string PEM_END_TRUSTED_CERTIFICATE           = "-----END TRUSTED CERTIFICATE-----";
+        inline const std::string PEM_BEGIN_TRUSTED_CERTIFICATE         = "-----BEGIN TRUSTED CERTIFICATE-----";
+        inline const std::string PEM_END_TRUSTED_CERTIFICATE           = "-----END TRUSTED CERTIFICATE-----";
 
         /// @brief Маркер атрибутного сертификата X.509 (RFC 5755 / RFC 7468).
-        const std::string PEM_BEGIN_ATTRIBUTE_CERTIFICATE       = "-----BEGIN ATTRIBUTE CERTIFICATE-----";
-        const std::string PEM_END_ATTRIBUTE_CERTIFICATE         = "-----END ATTRIBUTE CERTIFICATE-----";
+        inline const std::string PEM_BEGIN_ATTRIBUTE_CERTIFICATE       = "-----BEGIN ATTRIBUTE CERTIFICATE-----";
+        inline const std::string PEM_END_ATTRIBUTE_CERTIFICATE         = "-----END ATTRIBUTE CERTIFICATE-----";
 
         /// @brief Маркер запроса на подпись сертификата PKCS#10 / CSR (RFC 7468).
-        const std::string PEM_BEGIN_CERTIFICATE_REQUEST         = "-----BEGIN CERTIFICATE REQUEST-----";
-        const std::string PEM_END_CERTIFICATE_REQUEST           = "-----END CERTIFICATE REQUEST-----";
+        inline const std::string PEM_BEGIN_CERTIFICATE_REQUEST         = "-----BEGIN CERTIFICATE REQUEST-----";
+        inline const std::string PEM_END_CERTIFICATE_REQUEST           = "-----END CERTIFICATE REQUEST-----";
 
         /// @brief Маркер CSR (устаревший вариант Microsoft / OpenSSL).
-        const std::string PEM_BEGIN_NEW_CERTIFICATE_REQUEST     = "-----BEGIN NEW CERTIFICATE REQUEST-----";
-        const std::string PEM_END_NEW_CERTIFICATE_REQUEST       = "-----END NEW CERTIFICATE REQUEST-----";
+        inline const std::string PEM_BEGIN_NEW_CERTIFICATE_REQUEST     = "-----BEGIN NEW CERTIFICATE REQUEST-----";
+        inline const std::string PEM_END_NEW_CERTIFICATE_REQUEST       = "-----END NEW CERTIFICATE REQUEST-----";
 
         /// @brief Маркер списка отозванных сертификатов X.509 CRL (RFC 7468).
-        const std::string PEM_BEGIN_X509_CRL                    = "-----BEGIN X509 CRL-----";
-        const std::string PEM_END_X509_CRL                      = "-----END X509 CRL-----";
+        inline const std::string PEM_BEGIN_X509_CRL                    = "-----BEGIN X509 CRL-----";
+        inline const std::string PEM_END_X509_CRL                      = "-----END X509 CRL-----";
 
         /// @brief Маркер незашифрованного закрытого ключа PKCS#8 (RFC 7468).
-        const std::string PEM_BEGIN_PRIVATE_KEY                 = "-----BEGIN PRIVATE KEY-----";
-        const std::string PEM_END_PRIVATE_KEY                   = "-----END PRIVATE KEY-----";
+        inline const std::string PEM_BEGIN_PRIVATE_KEY                 = "-----BEGIN PRIVATE KEY-----";
+        inline const std::string PEM_END_PRIVATE_KEY                   = "-----END PRIVATE KEY-----";
 
         /// @brief Маркер зашифрованного закрытого ключа PKCS#8 (RFC 7468).
-        const std::string PEM_BEGIN_ENCRYPTED_PRIVATE_KEY       = "-----BEGIN ENCRYPTED PRIVATE KEY-----";
-        const std::string PEM_END_ENCRYPTED_PRIVATE_KEY         = "-----END ENCRYPTED PRIVATE KEY-----";
+        inline const std::string PEM_BEGIN_ENCRYPTED_PRIVATE_KEY       = "-----BEGIN ENCRYPTED PRIVATE KEY-----";
+        inline const std::string PEM_END_ENCRYPTED_PRIVATE_KEY         = "-----END ENCRYPTED PRIVATE KEY-----";
 
         /// @brief Маркер закрытого ключа RSA в формате PKCS#1.
-        const std::string PEM_BEGIN_RSA_PRIVATE_KEY             = "-----BEGIN RSA PRIVATE KEY-----";
-        const std::string PEM_END_RSA_PRIVATE_KEY               = "-----END RSA PRIVATE KEY-----";
+        inline const std::string PEM_BEGIN_RSA_PRIVATE_KEY             = "-----BEGIN RSA PRIVATE KEY-----";
+        inline const std::string PEM_END_RSA_PRIVATE_KEY               = "-----END RSA PRIVATE KEY-----";
 
         /// @brief Маркер закрытого ключа эллиптической кривой (SEC1 / RFC 5915).
-        const std::string PEM_BEGIN_EC_PRIVATE_KEY              = "-----BEGIN EC PRIVATE KEY-----";
-        const std::string PEM_END_EC_PRIVATE_KEY                = "-----END EC PRIVATE KEY-----";
+        inline const std::string PEM_BEGIN_EC_PRIVATE_KEY              = "-----BEGIN EC PRIVATE KEY-----";
+        inline const std::string PEM_END_EC_PRIVATE_KEY                = "-----END EC PRIVATE KEY-----";
 
         /// @brief Маркер закрытого ключа DSA (OpenSSL).
-        const std::string PEM_BEGIN_DSA_PRIVATE_KEY             = "-----BEGIN DSA PRIVATE KEY-----";
-        const std::string PEM_END_DSA_PRIVATE_KEY               = "-----END DSA PRIVATE KEY-----";
+        inline const std::string PEM_BEGIN_DSA_PRIVATE_KEY             = "-----BEGIN DSA PRIVATE KEY-----";
+        inline const std::string PEM_END_DSA_PRIVATE_KEY               = "-----END DSA PRIVATE KEY-----";
 
         /// @brief Маркер закрытого ключа в формате OpenSSH.
-        const std::string PEM_BEGIN_OPENSSH_PRIVATE_KEY         = "-----BEGIN OPENSSH PRIVATE KEY-----";
-        const std::string PEM_END_OPENSSH_PRIVATE_KEY           = "-----END OPENSSH PRIVATE KEY-----";
+        inline const std::string PEM_BEGIN_OPENSSH_PRIVATE_KEY         = "-----BEGIN OPENSSH PRIVATE KEY-----";
+        inline const std::string PEM_END_OPENSSH_PRIVATE_KEY           = "-----END OPENSSH PRIVATE KEY-----";
 
         /// @brief Маркер открытого ключа SubjectPublicKeyInfo / X.509 (RFC 7468).
-        const std::string PEM_BEGIN_PUBLIC_KEY                  = "-----BEGIN PUBLIC KEY-----";
-        const std::string PEM_END_PUBLIC_KEY                    = "-----END PUBLIC KEY-----";
+        inline const std::string PEM_BEGIN_PUBLIC_KEY                  = "-----BEGIN PUBLIC KEY-----";
+        inline const std::string PEM_END_PUBLIC_KEY                    = "-----END PUBLIC KEY-----";
 
         /// @brief Маркер открытого ключа RSA в формате PKCS#1.
-        const std::string PEM_BEGIN_RSA_PUBLIC_KEY              = "-----BEGIN RSA PUBLIC KEY-----";
-        const std::string PEM_END_RSA_PUBLIC_KEY                = "-----END RSA PUBLIC KEY-----";
+        inline const std::string PEM_BEGIN_RSA_PUBLIC_KEY              = "-----BEGIN RSA PUBLIC KEY-----";
+        inline const std::string PEM_END_RSA_PUBLIC_KEY                = "-----END RSA PUBLIC KEY-----";
 
         /// @brief Маркер открытого ключа SSH2 (RFC 4716).
-        const std::string PEM_BEGIN_SSH2_PUBLIC_KEY             = "---- BEGIN SSH2 PUBLIC KEY ----";
-        const std::string PEM_END_SSH2_PUBLIC_KEY               = "---- END SSH2 PUBLIC KEY ----";
+        inline const std::string PEM_BEGIN_SSH2_PUBLIC_KEY             = "---- BEGIN SSH2 PUBLIC KEY ----";
+        inline const std::string PEM_END_SSH2_PUBLIC_KEY               = "---- END SSH2 PUBLIC KEY ----";
 
         /// @brief Маркер контейнера PKCS#7 (цепочки сертификатов, подписи).
-        const std::string PEM_BEGIN_PKCS7                       = "-----BEGIN PKCS7-----";
-        const std::string PEM_END_PKCS7                         = "-----END PKCS7-----";
+        inline const std::string PEM_BEGIN_PKCS7                       = "-----BEGIN PKCS7-----";
+        inline const std::string PEM_END_PKCS7                         = "-----END PKCS7-----";
 
         /// @brief Маркер сообщения CMS (Cryptographic Message Syntax, RFC 7468).
-        const std::string PEM_BEGIN_CMS                         = "-----BEGIN CMS-----";
-        const std::string PEM_END_CMS                           = "-----END CMS-----";
+        inline const std::string PEM_BEGIN_CMS                         = "-----BEGIN CMS-----";
+        inline const std::string PEM_END_CMS                           = "-----END CMS-----";
 
         /// @brief Маркер параметров Диффи–Хеллмана (DH Parameters).
-        const std::string PEM_BEGIN_DH_PARAMETERS               = "-----BEGIN DH PARAMETERS-----";
-        const std::string PEM_END_DH_PARAMETERS                 = "-----END DH PARAMETERS-----";
+        inline const std::string PEM_BEGIN_DH_PARAMETERS               = "-----BEGIN DH PARAMETERS-----";
+        inline const std::string PEM_END_DH_PARAMETERS                 = "-----END DH PARAMETERS-----";
 
         /// @brief Маркер параметров эллиптической кривой (EC Parameters).
-        const std::string PEM_BEGIN_EC_PARAMETERS               = "-----BEGIN EC PARAMETERS-----";
-        const std::string PEM_END_EC_PARAMETERS                 = "-----END EC PARAMETERS-----";
+        inline const std::string PEM_BEGIN_EC_PARAMETERS               = "-----BEGIN EC PARAMETERS-----";
+        inline const std::string PEM_END_EC_PARAMETERS                 = "-----END EC PARAMETERS-----";
 
         /// @brief Маркер параметров DSA (DSA Parameters).
-        const std::string PEM_BEGIN_DSA_PARAMETERS              = "-----BEGIN DSA PARAMETERS-----";
-        const std::string PEM_END_DSA_PARAMETERS                = "-----END DSA PARAMETERS-----";
+        inline const std::string PEM_BEGIN_DSA_PARAMETERS              = "-----BEGIN DSA PARAMETERS-----";
+        inline const std::string PEM_END_DSA_PARAMETERS                = "-----END DSA PARAMETERS-----";
     }
 }
 

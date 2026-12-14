@@ -53,7 +53,7 @@ namespace other::time::timer
     {
     }
 
-    // Создает новый таймер и регистрирует его в системе.
+    // Создаёт новый таймер и регистрирует его в системе в состоянии паузы.
     uint64_t Timer::CreateTimer(const DateTime& startTime, const DateTime& endTime, std::shared_ptr<ICallable> callable, const std::string& title)
     {
         // Нормализуем DateTimeKind до изменения счётчиков, чтобы при исключении состояние осталось консистентным.
@@ -62,11 +62,11 @@ namespace other::time::timer
         NormalizeTimerBounds(startTime, endTime, normStart, normEnd);
 
         // Увеличиваем генератор ID и независимый счётчик созданных таймеров.
-        _timerId += 1;
+        _timerId      += 1;
         _totalCreated += 1;
 
         // Инициализируем запись таймера в состоянии ожидания запуска (на паузе).
-        TimerInfo& timer = _timerList[_timerId];
+        TimerInfo& timer   = _timerList[_timerId];
         timer._startTime   = normStart;
         timer._endTime     = normEnd;
         timer._pausedAt    = DateTime::Zero;
@@ -82,7 +82,7 @@ namespace other::time::timer
         return _timerId;
     }
 
-    // Активирует таймер по его ID.
+    // Активирует таймер (снимает с паузы) по его идентификатору.
     void Timer::StartTimer(uint64_t id)
     {
         auto it = _timerList.find(id);
@@ -110,7 +110,7 @@ namespace other::time::timer
         }
     }
 
-    // Перезапускает существующий таймер с новыми параметрами времени.
+    // Перезапускает существующий таймер с новыми временными границами.
     void Timer::RestartTimer(uint64_t id, const DateTime& startTime, const DateTime& endTime)
     {
         auto it = _timerList.find(id);
@@ -123,20 +123,19 @@ namespace other::time::timer
         NormalizeTimerBounds(startTime, endTime, normStart, normEnd);
 
         // Полностью сбрасываем состояние таймера и сразу активируем его.
-        TimerInfo& timer = it->second;
+        TimerInfo& timer   = it->second;
         timer._startTime   = normStart;
         timer._endTime     = normEnd;
         timer._pausedAt    = DateTime::Zero;
         timer._finishedAt  = DateTime::Zero;
         timer._pausedTicks = 0;
-
-        timer._called  = false;
-        timer._finish  = false;
-        timer._paused  = false;
-        timer._started = true;
+        timer._called      = false;
+        timer._finish      = false;
+        timer._paused      = false;
+        timer._started     = true;
     }
 
-    // Логическая остановка таймера.
+    // Выполняет логическую остановку таймера и помечает его на удаление.
     void Timer::StopTimer(uint64_t id)
     {
         auto it = _timerList.find(id);
@@ -156,7 +155,7 @@ namespace other::time::timer
         timer._finish = true;
     }
 
-    // Приостанавливает работу таймера.
+    // Приостанавливает работу таймера и фиксирует момент начала паузы.
     void Timer::PauseTimer(uint64_t id)
     {
         auto it = _timerList.find(id);
@@ -209,7 +208,7 @@ namespace other::time::timer
         timer._paused       = false;
     }
 
-    // Проверяет таймаут, обновляет флаги и возвращает колбэк для безопасного вызова вне мьютекса.
+    // Проверяет наступление времени срабатывания, обновляет состояние таймера и извлекает колбэк.
     std::shared_ptr<ICallable> Timer::PollDueCallback(uint64_t id)
     {
         auto it = _timerList.find(id);
@@ -242,7 +241,7 @@ namespace other::time::timer
         return nullptr;
     }
 
-    // Главный аналитический метод.
+    // Проверяет срабатывание таймера и при наступлении срока синхронно вызывает `callAfterTimeout()`.
     void Timer::CheckTimeout(uint64_t id)
     {
         std::shared_ptr<ICallable> callable = PollDueCallback(id);
@@ -318,7 +317,7 @@ namespace other::time::timer
         return TimeSpan(timer._endTime.Ticks() - now.Ticks());
     }
 
-    // Очищает map от всех завершенных таймеров.
+    // Удаляет из внутреннего хранилища все завершённые и остановленные таймеры (`_finish == true`).
     uint64_t Timer::RemoveStopTimers()
     {
         uint64_t result = 0;
@@ -337,7 +336,7 @@ namespace other::time::timer
         return result;
     }
 
-    // Возвращает общее количество созданных таймеров.
+    // Возвращает общее количество созданных таймеров (накопительный счётчик).
     uint64_t Timer::TotalTimersCreated() const
     {
         return _totalCreated;
@@ -353,9 +352,23 @@ namespace other::time::timer
         }
         return 0;
     }
+	
+	// Ищет данные таймера по его уникальному идентификатору.
+    const Timer::TimerInfo* Timer::FindTimerById(uint64_t id) const
+    {
+        // Ищем запись в ассоциативном контейнере по ключу id за O(log N).
+        const auto it = _timerList.find(id);
 
-    // Предоставляет доступ к внутреннему хранилищу таймеров.
-    const Timer::timer_m& Timer::TimerList() const
+        // Если таймер с указанным идентификатором не найден, возвращаем nullptr.
+        if (it == _timerList.end())
+            return nullptr;
+
+        // Возвращаем константный указатель на найденную структуру TimerInfo без копирования.
+        return &it->second;
+    }
+
+    // Возвращает главный массив всех таймеров.
+    const Timer::timer_m& Timer::Timers() const
     {
         return _timerList;
     }

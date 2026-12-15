@@ -145,6 +145,97 @@ namespace other::utils
          * @note Размер `wchar_t` определяется на этапе компиляции (`sizeof(wchar_t) == 2` или `4`).
          */
         bool Utf8ToWide(std::string_view input, std::wstring& output);
+
+        /**
+         * @enum TextEncoding
+         * @brief Поддерживаемые кодировки текста для автоопределения и перекодирования сырых буферов.
+         */
+        enum class TextEncoding
+        {
+            Auto = 0,       ///< При чтении — автоопределение; при записи — UTF-8 без маркера BOM.
+            Utf8,           ///< UTF-8 без маркера BOM.
+            Utf8Bom,        ///< UTF-8 с маркером BOM (`EF BB BF`).
+            Utf16Le,        ///< UTF-16 Little-Endian (с BOM `FF FE` при записи; при чтении допускается без BOM).
+            Utf16Be,        ///< UTF-16 Big-Endian (с BOM `FE FF` при записи; при чтении допускается без BOM).
+            Utf32Le,        ///< UTF-32 Little-Endian (BOM `FF FE 00 00`).
+            Utf32Be,        ///< UTF-32 Big-Endian (BOM `00 00 FE FF`).
+            Windows1251,    ///< Однобайтовая кириллическая кодировка Windows-1251 (CP1251).
+            Latin1          ///< Однобайтовая кодировка ISO-8859-1 (Latin-1, прямое отображение `0x00..0xFF`).
+        };
+
+        /**
+         * @brief Определяет кодировку сырого байтового буфера по BOM, эвристике UTF-16 и валидации UTF-8.
+         * @param [in] raw              Исходный байтовый буфер.
+         * @param [in] fallbackEncoding Однобайтовая кодировка, возвращаемая если буфер не является валидным UTF-8
+         *                              (обычно `TextEncoding::Windows1251` или `TextEncoding::Latin1`).
+         * @return Определённая кодировка текста (`TextEncoding`).
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
+        TextEncoding DetectEncoding(std::string_view raw,
+                                    TextEncoding fallbackEncoding = TextEncoding::Windows1251) noexcept;
+
+        /**
+         * @brief Декодирует сырой байтовый буфер UTF-16 (LE или BE) в UTF-8 с поддержкой суррогатных пар.
+         * @param [in] raw       Байтовый буфер UTF-16 (без BOM).
+         * @param [in] bigEndian `true` для UTF-16 BE; `false` для UTF-16 LE.
+         * @return Строка в кодировке UTF-8 (некорректные суррогаты заменяются на `U+FFFD`).
+         */
+        std::string Utf16BytesToUtf8(std::string_view raw, bool bigEndian);
+
+        /**
+         * @brief Декодирует сырой байтовый буфер UTF-32 (LE или BE) в UTF-8.
+         * @param [in] raw       Байтовый буфер UTF-32 (без BOM).
+         * @param [in] bigEndian `true` для UTF-32 BE; `false` для UTF-32 LE.
+         * @return Строка в кодировке UTF-8 (недопустимые кодовые точки заменяются на `U+FFFD`).
+         */
+        std::string Utf32BytesToUtf8(std::string_view raw, bool bigEndian);
+
+        /**
+         * @brief Декодирует однобайтовую строку Windows-1251 (CP1251) в UTF-8.
+         * @param [in] raw Исходная строка в кодировке Windows-1251.
+         * @return Строка в кодировке UTF-8.
+         */
+        std::string Cp1251ToUtf8(std::string_view raw);
+
+        /**
+         * @brief Кодирует строку UTF-8 в однобайтовую кодировку Windows-1251 (CP1251).
+         * @param [in] utf8 Исходная строка в кодировке UTF-8.
+         * @return Строка в кодировке Windows-1251 (непредставимые символы заменяются на `'?'`).
+         */
+        std::string Utf8ToCp1251(std::string_view utf8);
+
+        /**
+         * @brief Декодирует однобайтовую строку ISO-8859-1 (Latin-1) в UTF-8.
+         * @param [in] raw Исходная строка в кодировке Latin-1.
+         * @return Строка в кодировке UTF-8.
+         */
+        std::string Latin1ToUtf8(std::string_view raw);
+
+        /**
+         * @brief Кодирует строку UTF-8 в однобайтовую кодировку ISO-8859-1 (Latin-1).
+         * @param [in] utf8 Исходная строка в кодировке UTF-8.
+         * @return Строка в кодировке Latin-1 (символы `> U+00FF` заменяются на `'?'`).
+         */
+        std::string Utf8ToLatin1(std::string_view utf8);
+
+        /**
+         * @brief Автоматически определяет кодировку буфера `raw` (удаляя BOM) и конвертирует его в UTF-8.
+         * @param [in]  raw              Исходный байтовый буфер.
+         * @param [in]  fallbackEncoding Резервная однобайтовая кодировка (`Windows1251` или `Latin1`) для не-UTF-8 данных.
+         * @param [out] outDetected      Опциональный указатель для записи определённой кодировки (может быть `nullptr`).
+         * @return Строка в кодировке UTF-8 без маркера BOM.
+         */
+        std::string DecodeToUtf8(std::string_view raw,
+                                 TextEncoding fallbackEncoding = TextEncoding::Windows1251,
+                                 TextEncoding* outDetected = nullptr);
+
+        /**
+         * @brief Кодирует UTF-8 строку в указанную выходную кодировку (добавляя BOM для UTF-8 BOM / UTF-16 / UTF-32).
+         * @param [in] utf8     Исходная строка в кодировке UTF-8 (без BOM).
+         * @param [in] encoding Целевая кодировка (`TextEncoding::Auto` трактуется как `TextEncoding::Utf8`).
+         * @return Закодированный байтовый буфер, готовый к записи в файл или поток.
+         */
+        std::string EncodeFromUtf8(std::string_view utf8, TextEncoding encoding);
     } // !End namespace utf8.
 
 

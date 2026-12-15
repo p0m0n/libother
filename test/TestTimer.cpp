@@ -63,7 +63,7 @@ int main()
 
         // Если таймер закончил работу — выходим из цикла
         // (Проверяем через список таймеров или флаги)
-        if (timerEngine.TimerList().at(id)._finish)
+        if (timerEngine.Timers().at(id)._finish)
         {
             break;
         }

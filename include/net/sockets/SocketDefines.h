@@ -21,6 +21,7 @@
 
 // Подключаем общий базовый заголовок библиотеки.
 #include "Define.h"
+#include <atomic>
 #include <cstdlib>
 
 
@@ -74,6 +75,26 @@ namespace other::net::sockets
 #endif
 
     /**
+     * @brief Возвращает ссылку на атомарный флаг активности сетевой подсистемы Winsock2.
+     *
+     * Защищает от нарушения порядка разрушения статических объектов на Windows:
+     * флаг устанавливается в `true` после успешного `WSAStartup()` и сбрасывается в `false`
+     * перед `WSACleanup()` в деструкторе `WSAInitializer`, позволяя деструкторам глобальных
+     * и статических сокетов безопасно пропустить системный вызов `::closesocket()` после выгрузки Winsock2.
+     * @return Ссылка на глобальный атомарный флаг `std::atomic<bool>`.
+     * @note На Linux всегда возвращает флаг со значением `true`. Гарантированно не выбрасывает исключений (`noexcept`).
+     */
+    inline std::atomic<bool>& IsWSAInitialized() noexcept
+    {
+#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
+        static std::atomic<bool> initialized{ false };
+#else
+        static std::atomic<bool> initialized{ true };
+#endif
+        return initialized;
+    }
+
+    /**
      * @class WSAInitializer
      * @brief RAII-инициализатор сетевой подсистемы Winsock2 на Windows.
      *
@@ -112,6 +133,9 @@ namespace other::net::sockets
                 ::WSACleanup();
                 std::exit(EXIT_FAILURE);
             }
+
+            // Фиксируем успешную инициализацию Winsock2 для защиты деструкторов сокетов.
+            IsWSAInitialized().store(true, std::memory_order_release);
 #endif
         }
 
@@ -122,6 +146,9 @@ namespace other::net::sockets
         ~WSAInitializer() noexcept
         {
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
+            // Сбрасываем флаг активности до WSACleanup(), чтобы деструкторы статических сокетов
+            // не обращались к выгруженной библиотеке Winsock2.
+            IsWSAInitialized().store(false, std::memory_order_release);
             ::WSACleanup();
 #endif
         }
@@ -136,9 +163,10 @@ namespace other::net::sockets
     /**
      * @brief Гарантирует однократную потокобезопасную инициализацию сетевой подсистемы Winsock2 на Windows.
      *
-     * Использует локальный статический экземпляр `WSAInitializer` (Meyers singleton), что исключает
-     * проблемы порядка статической инициализации/разрушения и вызов `WSAStartup()` под блокировкой
-     * загрузчика DLL. На Linux является пустой операцией.
+     * Использует локальный статический экземпляр `WSAInitializer` (Meyers singleton) совместно
+     * с атомарным флагом `IsWSAInitialized()`, что исключает вызов `WSAStartup()` под блокировкой
+     * загрузчика DLL и защищает от обращения к Winsock2 после `WSACleanup()` при разрушении
+     * статических объектов. На Linux является пустой операцией.
      * @note Гарантированно не выбрасывает исключений (`noexcept`).
      */
     inline void EnsureWSAInitialized() noexcept

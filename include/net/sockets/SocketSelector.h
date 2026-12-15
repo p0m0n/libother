@@ -342,6 +342,14 @@ namespace other::net::sockets
          */
         const std::vector<SelectorEvent>& ReadyEvents() const noexcept;
         /**
+         * @brief Очищает буфер готовых событий `ReadyEvents()` последнего вызова `Poll()`.
+         *
+         * Полезно вызывать при перемещении объектов-владельцев сокетов (например, `TCPServer`),
+         * чтобы в буфере `ReadyEvents()` не оставались висячие указатели на перемещённые объекты `Socket`.
+         * @note Гарантированно не выбрасывает исключений (`noexcept`).
+         */
+        void ClearReadyEvents() noexcept;
+        /**
          * @brief Возвращает константную ссылку на главный вектор всех отслеживаемых объектов `Socket`.
          * @return Константная ссылка на внутренний `std::vector<const Socket*>`.
          * @note Гарантированно не выбрасывает исключений (`noexcept`).

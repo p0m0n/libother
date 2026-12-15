@@ -686,6 +686,7 @@ namespace other::time
     static int FindIndex(const std::string& input)
     {
         std::istringstream iss(input);
+        iss.imbue(std::locale::classic());
         std::string token;
         while (iss >> token)
         {
@@ -737,15 +738,34 @@ namespace other::time
             if (input.find("GMT") != std::string::npos && input.length() >= 25)
             {
                 std::istringstream iss(input);
+                iss.imbue(std::locale::classic());
                 std::string dowToken, monthToken, timeToken, tzToken;
                 if (iss >> dowToken >> day >> monthToken >> year >> timeToken >> tzToken && tzToken == "GMT")
                 {
-                    for (int i = 0; i < 12; ++i)
+                    // Проверяем корректность сокращённого дня недели с обязательной запятой ("Mon,".."Sun,").
+                    bool validDow = false;
+                    if (dowToken.size() == 4 && dowToken.back() == ',')
                     {
-                        if (monthToken == short_months_table[i])
+                        const std::string dowShort = dowToken.substr(0, 3);
+                        for (int i = 0; i < 7; ++i)
                         {
-                            month = i + 1;
-                            break;
+                            if (dowShort == short_days_table[i])
+                            {
+                                validDow = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (validDow)
+                    {
+                        for (int i = 0; i < 12; ++i)
+                        {
+                            if (monthToken == short_months_table[i])
+                            {
+                                month = i + 1;
+                                break;
+                            }
                         }
                     }
 
@@ -885,6 +905,7 @@ namespace other::time
             {
                 month = foundMonthIdx + 1;
                 std::istringstream iss(input);
+                iss.imbue(std::locale::classic());
                 std::string word;
                 bool matchedMonth = false;
 
@@ -973,6 +994,7 @@ namespace other::time
             if (input.find(':') != std::string::npos && input.find_first_of("./- ") == std::string::npos)
             {
                 std::istringstream iss(input);
+                iss.imbue(std::locale::classic());
                 if (iss >> hour >> col1 >> minute && IsTimeSeparator(col1))
                 {
                     if (iss.peek() == ':')
@@ -998,6 +1020,7 @@ namespace other::time
 
             // --- ПРОВЕРКА 5: Стандартный числовой (DD.MM.YYYY [HH:mm[:ss]]) ---
             std::istringstream iss(input);
+            iss.imbue(std::locale::classic());
             if (iss >> day >> sep1 >> month >> sep2 >> year)
             {
                 // Проверяем, что разделители даты одинаковые и входят в список разрешенных.
@@ -1070,6 +1093,13 @@ namespace other::time
     {
         if (input.empty() || format.empty())
             return false;
+
+        // Отклоняем строки со встроенными NUL-байтами во избежание обрезания при разборе.
+        if (input.find('\0') != std::string::npos)
+        {
+            result = DateTime::Zero;
+            return false;
+        }
 
         try
         {
@@ -1153,22 +1183,16 @@ namespace other::time
             tm.tm_mon  = 0;
             tm.tm_year = 100;
 
-#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
+            // Используем std::get_time с классической C-локалью одинаково на Windows и Linux
+            // для потокобезопасного и независимого от глобальной локали разбора.
             std::istringstream ss(input);
+            ss.imbue(std::locale::classic());
             ss >> std::get_time(&tm, cFormat.c_str());
             if (ss.fail() || ss.peek() != std::char_traits<char>::eof())
             {
                 result = DateTime::Zero;
                 return false;
             }
-#else
-            char* res = strptime(input.c_str(), cFormat.c_str(), &tm);
-            if (res == nullptr || *res != '\0')
-            {
-                result = DateTime::Zero;
-                return false;
-            }
-#endif
 
             result = DateTime(tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, 0, DateTimeKind::Unspecified);
             return true;
@@ -1512,6 +1536,7 @@ namespace other::time
     std::string InternalFormatByChar(const DateTime& dt, char format)
     {
         std::ostringstream oss;
+        oss.imbue(std::locale::classic());
 
         int year   = dt.Year();
         int month  = dt.Month();
@@ -1523,6 +1548,7 @@ namespace other::time
 
         auto format_date_short = [&]() {
             std::ostringstream s;
+            s.imbue(std::locale::classic());
             s << std::setfill('0')
               << std::setw(2) << day   << "."
               << std::setw(2) << month << "."
@@ -1532,12 +1558,14 @@ namespace other::time
 
         auto format_date_long = [&]() {
             std::ostringstream s;
+            s.imbue(std::locale::classic());
             s << long_days_table[dow] << ", " << day << " " << long_months_table[month - 1] << " " << year;
             return s.str();
         };
 
         auto format_time_short = [&]() {
             std::ostringstream s;
+            s.imbue(std::locale::classic());
             s << std::setfill('0')
               << std::setw(2) << hour << ":"
               << std::setw(2) << minute;
@@ -1546,6 +1574,7 @@ namespace other::time
 
         auto format_time_long = [&]() {
             std::ostringstream s;
+            s.imbue(std::locale::classic());
             s << std::setfill('0')
               << std::setw(2) << hour   << ":"
               << std::setw(2) << minute << ":"

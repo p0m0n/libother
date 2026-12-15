@@ -130,6 +130,8 @@ namespace other::time
     std::string TimeSpan::ToString() const
     {
         std::ostringstream ss;
+        // Принудительно задаём классическую C-локаль, чтобы исключить разделители разрядов.
+        ss.imbue(std::locale::classic());
 
         if (_ticks < 0)
             ss << "-";
@@ -159,6 +161,8 @@ namespace other::time
     std::string TimeSpan::ToString(const std::string& format) const
     {
         std::ostringstream ss;
+        // Принудительно задаём классическую C-локаль, чтобы исключить разделители разрядов.
+        ss.imbue(std::locale::classic());
 
         if (_ticks < 0)
             ss << "-";
@@ -175,7 +179,19 @@ namespace other::time
         {
             if (format[i] == 'd')
             {
-                ss << day;
+                // Подсчитываем подряд идущие спецификаторы 'd' ("d" без нулей, "dd" и более — с ведущими нулями).
+                size_t dCount = 0;
+                while (i < format.length() && format[i] == 'd')
+                {
+                    ++dCount;
+                    ++i;
+                }
+                --i;
+
+                if (dCount > 1)
+                    ss << std::setw(static_cast<int>(dCount)) << std::setfill('0') << day;
+                else
+                    ss << day;
             }
             else if (format.compare(i, 2, "hh") == 0)
             {

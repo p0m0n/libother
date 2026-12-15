@@ -20,6 +20,38 @@
 
 namespace other::net::sockets
 {
+    namespace
+    {
+        // Удаляет регистронезависимый префикс IPv4-mapped IPv6 ("::ffff:" / "::FFFF:"),
+        // в том числе у адресов в квадратных скобках "[::ffff:a.b.c.d]".
+        std::string StripIPv4MappedPrefix(std::string address)
+        {
+            // Проверяем, обёрнут ли IPv6-адрес в квадратные скобки (формат Socket::LocalAddress/RemoteAddress).
+            const bool hasBrackets = (address.size() >= 2 && address.front() == '[' && address.back() == ']');
+            // Получаем срез без внешних скобок для анализа префикса.
+            const std::string_view view = hasBrackets
+                ? std::string_view(address).substr(1, address.size() - 2)
+                : std::string_view(address);
+
+            // Префикс "::ffff:" занимает ровно 7 символов; проверяем без учёта регистра.
+            constexpr std::string_view mappedPrefix = "::ffff:";
+            if (view.size() > mappedPrefix.size() &&
+                view[0] == ':' && view[1] == ':' &&
+                (view[2] == 'f' || view[2] == 'F') &&
+                (view[3] == 'f' || view[3] == 'F') &&
+                (view[4] == 'f' || view[4] == 'F') &&
+                (view[5] == 'f' || view[5] == 'F') &&
+                view[6] == ':')
+            {
+                // Возвращаем чистый IPv4-адрес без префикса и без квадратных скобок.
+                return std::string(view.substr(mappedPrefix.size()));
+            }
+
+            // Для обычных IPv4- и чистых IPv6-адресов оставляем строку без изменений.
+            return address;
+        }
+    } // anonymous namespace
+
     //////////////////////////////////////////////////////////////////////
     ///                  Конструкторы и деструктор                     ///
     //////////////////////////////////////////////////////////////////////
@@ -529,8 +561,13 @@ namespace other::net::sockets
 
     std::string UDPSocket::LocalAddress(bool stripMappedPrefix) const
     {
-        // Возвращаем локальный IP-адрес привязанного сокета.
-        return _socket.LocalAddress(stripMappedPrefix);
+        // Запрашиваем локальный IP-адрес без порта (includePort = false).
+        std::string addr = _socket.LocalAddress(false);
+        // При необходимости убираем префикс "::ffff:" у IPv4-mapped IPv6-адресов.
+        if (stripMappedPrefix)
+            return StripIPv4MappedPrefix(std::move(addr));
+
+        return addr;
     }
 
     int UDPSocket::LocalPort() const
@@ -541,8 +578,13 @@ namespace other::net::sockets
 
     std::string UDPSocket::RemoteAddress(bool stripMappedPrefix) const
     {
-        // Возвращаем удалённый IP-адрес, заданный через Connect().
-        return _socket.RemoteAddress(stripMappedPrefix);
+        // Запрашиваем удалённый IP-адрес без порта (includePort = false).
+        std::string addr = _socket.RemoteAddress(false);
+        // При необходимости убираем префикс "::ffff:" у IPv4-mapped IPv6-адресов.
+        if (stripMappedPrefix)
+            return StripIPv4MappedPrefix(std::move(addr));
+
+        return addr;
     }
 
     int UDPSocket::RemotePort() const

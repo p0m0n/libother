@@ -178,10 +178,31 @@ namespace other::hpp
          * @brief Экспортирует внутреннее бинарное представление числа в виде массива байтов.
          * @return `std::array<uint8_t, sizeof(value_type)>` с побайтовым представлением значения.
          * @note Использует `std::bit_cast` и гарантированно не выбрасывает исключений (`noexcept`).
+         *       Для 80-битного `long double` в 16-байтовом представлении (Linux x86-64) обнуляет
+         *       6 байтов выравнивания для полностью детерминированного результата.
          */
         std::array<uint8_t, sizeof(value_type)> bytes() const noexcept
         {
-            return std::bit_cast<std::array<uint8_t, sizeof(value_type)>>(_value);
+            auto raw = std::bit_cast<std::array<uint8_t, sizeof(value_type)>>(_value);
+
+            // Обнуляем 6 неиспользуемых байтов выравнивания у 80-битного x87 long double (16 байт на Linux x86-64).
+            if constexpr (std::same_as<std::remove_cv_t<value_type>, long double> &&
+                          sizeof(long double) == 16 &&
+                          std::numeric_limits<long double>::digits == 64)
+            {
+                if constexpr (std::endian::native == std::endian::little)
+                {
+                    for (std::size_t i = 10; i < raw.size(); ++i)
+                        raw[i] = 0;
+                }
+                else if constexpr (std::endian::native == std::endian::big)
+                {
+                    for (std::size_t i = 0; i < 6; ++i)
+                        raw[i] = 0;
+                }
+            }
+
+            return raw;
         }
 
         /**
@@ -238,9 +259,20 @@ namespace other::hpp
             else
             {
                 const auto raw = bytes();
-                for (uint8_t b : raw)
+                // Выводим байты в порядке big-endian (от старшего к младшему) согласованно с ветками 1/2/4/8 байт.
+                if constexpr (std::endian::native == std::endian::little)
                 {
-                    oss << std::setw(2) << std::setfill('0') << static_cast<unsigned int>(b);
+                    for (std::size_t i = raw.size(); i > 0; --i)
+                    {
+                        oss << std::setw(2) << std::setfill('0') << static_cast<unsigned int>(raw[i - 1]);
+                    }
+                }
+                else
+                {
+                    for (uint8_t b : raw)
+                    {
+                        oss << std::setw(2) << std::setfill('0') << static_cast<unsigned int>(b);
+                    }
                 }
             }
 

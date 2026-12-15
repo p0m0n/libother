@@ -302,6 +302,8 @@ namespace other::time
     inline std::string PadNumber(int value, int width)
     {
         std::ostringstream oss;
+        // Используем классическую C-локаль, чтобы исключить разделители разрядов глобальной локали.
+        oss.imbue(std::locale::classic());
         oss << std::setfill('0') << std::setw(width) << value;
         return oss.str();
     }
@@ -320,21 +322,34 @@ namespace other::time
         return q;
     }
 
-    // Строгий разбор фиксированного числа ASCII-цифр из строки начиная с позиции offset.
+    /**
+     * @brief Выполняет строгий разбор фиксированного числа ASCII-цифр из строки начиная с позиции `offset`.
+     * @param [in]  str      Исходная строка.
+     * @param [in]  offset   Начальный индекс в строке `str`.
+     * @param [in]  count    Требуемое количество последовательных ASCII-цифр (должно быть `> 0`).
+     * @param [out] outValue Разобранное неотрицательное целое число (изменяется только при успехе).
+     * @return `true` при успешном разборе без переполнения `int`; иначе `false`.
+     * @note Безопасна относительно переполнения `size_t` при проверке границ и переполнения знакового `int`.
+     */
     inline bool ParseFixedDigits(const std::string& str, size_t offset, size_t count, int& outValue)
     {
-        // Проверяем допустимость ширины и наличие достаточного количества символов.
-        if (count == 0 || offset + count > str.size())
+        // Проверяем допустимость ширины и границ без переполнения size_t.
+        if (count == 0 || offset > str.size() || count > str.size() - offset)
             return false;
 
-        // Накапливаем число посимвольно, отвергая любые нецифровые символы.
+        // Накапливаем число посимвольно, отвергая любые нецифровые символы и переполнение int.
         int value = 0;
         for (size_t i = 0; i < count; ++i)
         {
             const char c = str[offset + i];
             if (c < '0' || c > '9')
                 return false;
-            value = value * 10 + (c - '0');
+
+            const int digit = c - '0';
+            if (value > (std::numeric_limits<int>::max() - digit) / 10)
+                return false;
+
+            value = value * 10 + digit;
         }
 
         outValue = value;

@@ -152,11 +152,11 @@ namespace other::net::sockets
         bool                                      _listenerRegistered; ///< Зарегистрирован ли `_socket` в `_selector` для Event Loop.
         bool                                      _listenerPaused;     ///< Приостановлено ли наблюдение за `_socket` из-за `SOCK_EMFILE`/`SOCK_ENFILE`.
         std::atomic<bool>                         _stopRequested;      ///< Потокобезопасный флаг запроса остановки цикла `Run()`.
-        Socket                                    _wakeupSocket;       ///< Неблокирующий дескриптор пробуждения Event Loop (`eventfd` на Linux / loopback UDP на Windows).
-#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
-        Socket                                    _wakeupWriteSocket;  ///< Пишущий loopback UDP-сокет для мгновенного пробуждения `WSAPoll()` на Windows.
-#endif
+        Socket                                    _wakeupSocket;       ///< Неблокирующий читающий сокет пробуждения Event Loop (`AF_UNIX` socketpair на Linux / loopback UDP на Windows).
+        Socket                                    _wakeupWriteSocket;  ///< Неблокирующий пишущий сокет пробуждения Event Loop (`AF_UNIX` socketpair на Linux / loopback UDP на Windows).
         std::atomic<socket_t>                     _wakeupSignalHandle; ///< Потокобезопасный дескриптор для отправки сигнала пробуждения из `RequestStop()`.
+        mutable std::mutex                        _wakeupMutex;        ///< Мьютекс синхронизации инициализации, отправки сигнала и закрытия сокетов пробуждения.
+        std::chrono::steady_clock::time_point     _lastListenerResumeAttempt; ///< Метка времени последней попытки возобновления слушателя после `EMFILE`/`ENFILE`.
 
         ClientId                                  _nextClientId;       ///< Монотонный генератор уникальных `ClientId`.
         std::unordered_map<ClientId, ClientEntry> _clients;            ///< Хранилище активных клиентов (адреса `ClientEntry::socket` стабильны при вставке/удалении).
@@ -172,7 +172,7 @@ namespace other::net::sockets
 
     protected:
         /**
-         * @brief Внутренний помощник: инициализирует механизм пробуждения Event Loop (`eventfd` на Linux / loopback UDP на Windows).
+         * @brief Внутренний помощник: инициализирует механизм пробуждения Event Loop (`AF_UNIX` socketpair на Linux / loopback UDP на Windows).
          * @note Гарантированно не выбрасывает исключений (`noexcept`). Безопасен при повторном вызове.
          */
         void InitWakeup() noexcept;
@@ -380,7 +380,8 @@ namespace other::net::sockets
         /**
          * @brief Запускает непрерывный цикл обработки событий (`PollOnce`) до вызова `RequestStop()` или `Stop()`.
          * @param [in] pollTimeoutMs Таймаут каждой итерации `PollOnce()` в миллисекундах.
-         * @return `true` при штатном завершении цикла; `false`, если сервер не был запущен до вызова `Run()`.
+         * @return `true` при штатном завершении цикла; `false`, если сервер не был запущен до вызова `Run()`
+         *         или цикл прервался из-за критической ошибки `PollOnce()` (отличной от `SOCK_EINTR`).
          * @throws std::bad_alloc При нехватке памяти во время обработки событий.
          */
         bool Run(int pollTimeoutMs = 50);

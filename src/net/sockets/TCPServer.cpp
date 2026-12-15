@@ -17,10 +17,6 @@
  
 #include "TCPServer.h"
 
-#if LIBOTHER_PLATFORM != LIBOTHER_PLATFORM_WINDOWS
-#   include <sys/eventfd.h>
-#endif
-
 
 namespace other::net::sockets
 {
@@ -39,10 +35,9 @@ namespace other::net::sockets
         , _listenerPaused(false)
         , _stopRequested(false)
         , _wakeupSocket()
-#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
         , _wakeupWriteSocket()
-#endif
         , _wakeupSignalHandle(INVALID_SOCKET)
+        , _lastListenerResumeAttempt()
         , _nextClientId(0)
         , _stats()
     {
@@ -82,11 +77,10 @@ namespace other::net::sockets
         , _listenerRegistered(other._listenerRegistered)
         , _listenerPaused(other._listenerPaused)
         , _stopRequested(other._stopRequested.load(std::memory_order_acquire))
-        , _wakeupSocket(std::move(other._wakeupSocket))
-#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
-        , _wakeupWriteSocket(std::move(other._wakeupWriteSocket))
-#endif
-        , _wakeupSignalHandle(other._wakeupSignalHandle.exchange(INVALID_SOCKET, std::memory_order_acq_rel))
+        , _wakeupSocket()
+        , _wakeupWriteSocket()
+        , _wakeupSignalHandle(INVALID_SOCKET)
+        , _lastListenerResumeAttempt(other._lastListenerResumeAttempt)
         , _nextClientId(other._nextClientId)
         , _clients(std::move(other._clients))
         , _handleToClient(std::move(other._handleToClient))
@@ -97,18 +91,28 @@ namespace other::net::sockets
         , _onDisconnected(std::move(other._onDisconnected))
         , _onError(std::move(other._onError))
     {
-        // Обновляем указатели на слушающий сокет и сокет пробуждения в _selector; адреса ClientEntry::socket стабильны.
+        {
+            // Синхронизируем перенос сокетов пробуждения с возможным параллельным вызовом SignalWakeup() у источника.
+            std::lock_guard<std::mutex> otherLock(other._wakeupMutex);
+            _wakeupSocket      = std::move(other._wakeupSocket);
+            _wakeupWriteSocket = std::move(other._wakeupWriteSocket);
+            _wakeupSignalHandle.store(other._wakeupSignalHandle.exchange(INVALID_SOCKET, std::memory_order_acq_rel), std::memory_order_release);
+        }
+
+        // Сбрасываем буфер готовых событий от висячих указателей на поля other и обновляем адреса &_socket / &_wakeupSocket в _selector.
+        _selector.ClearReadyEvents();
         if (_listenerRegistered && _socket.IsCreated())
             _selector.Modify(_socket, !_listenerPaused, false);
         if (_listenerRegistered && _wakeupSocket.IsCreated())
             _selector.Modify(_wakeupSocket, true, false);
 
-        other._isListening        = false;
-        other._listenerRegistered = false;
-        other._listenerPaused     = false;
+        other._isListening               = false;
+        other._listenerRegistered        = false;
+        other._listenerPaused            = false;
+        other._lastListenerResumeAttempt = std::chrono::steady_clock::time_point{};
         other._stopRequested.store(false, std::memory_order_release);
-        other._nextClientId       = 0;
-        other._stats              = ServerStats{};
+        other._nextClientId              = 0;
+        other._stats                     = ServerStats{};
     }
 
     // Оператор перемещающего присваивания: сначала останавливает текущий сервер, затем забирает ресурсы other.
@@ -125,32 +129,39 @@ namespace other::net::sockets
             _listenerRegistered = other._listenerRegistered;
             _listenerPaused     = other._listenerPaused;
             _stopRequested.store(other._stopRequested.load(std::memory_order_acquire), std::memory_order_release);
-            _wakeupSocket       = std::move(other._wakeupSocket);
-#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
-            _wakeupWriteSocket  = std::move(other._wakeupWriteSocket);
-#endif
-            _wakeupSignalHandle.store(other._wakeupSignalHandle.exchange(INVALID_SOCKET, std::memory_order_acq_rel), std::memory_order_release);
-            _nextClientId       = other._nextClientId;
-            _clients            = std::move(other._clients);
-            _handleToClient     = std::move(other._handleToClient);
-            _readBuffer         = std::move(other._readBuffer);
-            _stats              = other._stats;
-            _onConnected        = std::move(other._onConnected);
-            _onData             = std::move(other._onData);
-            _onDisconnected     = std::move(other._onDisconnected);
-            _onError            = std::move(other._onError);
+            {
+                // Синхронизируем перенос сокетов пробуждения под обоими мьютексами для защиты от гонки с SignalWakeup().
+                std::scoped_lock lock(_wakeupMutex, other._wakeupMutex);
+                _wakeupSocket      = std::move(other._wakeupSocket);
+                _wakeupWriteSocket = std::move(other._wakeupWriteSocket);
+                _wakeupSignalHandle.store(other._wakeupSignalHandle.exchange(INVALID_SOCKET, std::memory_order_acq_rel), std::memory_order_release);
+            }
 
+            _lastListenerResumeAttempt = other._lastListenerResumeAttempt;
+            _nextClientId              = other._nextClientId;
+            _clients                   = std::move(other._clients);
+            _handleToClient            = std::move(other._handleToClient);
+            _readBuffer                = std::move(other._readBuffer);
+            _stats                     = other._stats;
+            _onConnected               = std::move(other._onConnected);
+            _onData                    = std::move(other._onData);
+            _onDisconnected            = std::move(other._onDisconnected);
+            _onError                   = std::move(other._onError);
+
+            // Сбрасываем буфер готовых событий от висячих указателей на поля other и обновляем адреса &_socket / &_wakeupSocket в _selector.
+            _selector.ClearReadyEvents();
             if (_listenerRegistered && _socket.IsCreated())
                 _selector.Modify(_socket, !_listenerPaused, false);
             if (_listenerRegistered && _wakeupSocket.IsCreated())
                 _selector.Modify(_wakeupSocket, true, false);
 
-            other._isListening        = false;
-            other._listenerRegistered = false;
-            other._listenerPaused     = false;
+            other._isListening               = false;
+            other._listenerRegistered        = false;
+            other._listenerPaused            = false;
+            other._lastListenerResumeAttempt = std::chrono::steady_clock::time_point{};
             other._stopRequested.store(false, std::memory_order_release);
-            other._nextClientId       = 0;
-            other._stats              = ServerStats{};
+            other._nextClientId              = 0;
+            other._stats                     = ServerStats{};
         }
         return *this;
     }
@@ -193,58 +204,83 @@ namespace other::net::sockets
     // Инициализирует примитив пробуждения Event Loop для немедленного выхода из PollOnce(-1) / Run(-1).
     void TCPServer::InitWakeup() noexcept
     {
+        std::lock_guard<std::mutex> lock(_wakeupMutex);
         if (_wakeupSocket.IsCreated())
             return;
 
+        try
+        {
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
-        // На Windows создаём пару неблокирующих UDP-сокетов на loopback (127.0.0.1:0) для мгновенного пробуждения WSAPoll().
-        Socket readSock(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-        if (!readSock.IsCreated() || !readSock.SetBlocking(false))
-            return;
+            // На Windows создаём пару неблокирующих UDP-сокетов на loopback (127.0.0.1:0) для мгновенного пробуждения WSAPoll().
+            Socket readSock(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            if (!readSock.IsCreated() || !readSock.SetBlocking(false))
+                return;
 
-        if (!readSock.Bind("127.0.0.1", 0))
-            return;
+            if (!readSock.Bind("127.0.0.1", 0))
+                return;
 
-        const int localPort = readSock.LocalPort();
-        if (localPort <= 0)
-            return;
+            const int localPort = readSock.LocalPort();
+            if (localPort <= 0)
+                return;
 
-        Socket writeSock(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-        if (!writeSock.IsCreated() || !writeSock.SetBlocking(false))
-            return;
+            Socket writeSock(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            if (!writeSock.IsCreated() || !writeSock.SetBlocking(false))
+                return;
 
-        if (!writeSock.Connect("127.0.0.1", localPort))
-            return;
+            if (!writeSock.Connect("127.0.0.1", localPort))
+                return;
 
-        _wakeupSocket      = std::move(readSock);
-        _wakeupWriteSocket = std::move(writeSock);
-        _wakeupSignalHandle.store(_wakeupWriteSocket.SockHandle(), std::memory_order_release);
+            _wakeupSocket      = std::move(readSock);
+            _wakeupWriteSocket = std::move(writeSock);
+            _wakeupSignalHandle.store(_wakeupWriteSocket.SockHandle(), std::memory_order_release);
 #else
-        // На Linux используем неблокирующий eventfd с флагом EFD_CLOEXEC (занимает всего 1 дескриптор).
-        const int efd = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-        if (efd < 0)
-            return;
+            // На Linux создаём неблокирующую пару AF_UNIX SOCK_STREAM сокетов (настоящие сокеты для Socket() и epoll).
+            int fds[2] = { -1, -1 };
+            if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, fds) != 0)
+                return;
 
-        _wakeupSocket = Socket(efd);
-        _wakeupSignalHandle.store(_wakeupSocket.SockHandle(), std::memory_order_release);
+            // Передаём владение читающим дескриптором в readSock; при сбое немедленно закрываем оба дескриптора без утечки.
+            Socket readSock(fds[0]);
+            if (!readSock.IsCreated())
+            {
+                ::close(fds[0]);
+                ::close(fds[1]);
+                return;
+            }
+
+            // Передаём владение пишущим дескриптором в writeSock; при сбое закрываем fds[1] (readSock сам закроет fds[0]).
+            Socket writeSock(fds[1]);
+            if (!writeSock.IsCreated())
+            {
+                ::close(fds[1]);
+                return;
+            }
+
+            _wakeupSocket      = std::move(readSock);
+            _wakeupWriteSocket = std::move(writeSock);
+            _wakeupSignalHandle.store(_wakeupWriteSocket.SockHandle(), std::memory_order_release);
 #endif
+        }
+        catch (...)
+        {
+            // Гасим возможный std::bad_alloc (например, из Bind/Connect на Windows), чтобы noexcept-метод не вызвал std::terminate().
+        }
     }
 
     // Потокобезопасно отправляет сигнал пробуждения в Event Loop (вызывается из RequestStop()).
     void TCPServer::SignalWakeup() noexcept
     {
+        std::lock_guard<std::mutex> lock(_wakeupMutex);
         const socket_t sigHandle = _wakeupSignalHandle.load(std::memory_order_acquire);
         if (sigHandle == INVALID_SOCKET)
             return;
 
-#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
-        // Отправляем 1 байт по loopback UDP — это мгновенно пробудит блокирующий вызов WSAPoll().
+        // Отправляем 1 байт в пишущий конец пары пробуждения — это мгновенно пробудит блокирующий Poll().
         const char byte = 1;
+#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
         ::send(sigHandle, &byte, 1, 0);
 #else
-        // Записываем инкремент 1 в eventfd — это мгновенно пробудит блокирующий вызов epoll_wait().
-        const uint64_t one = 1U;
-        const ssize_t ignored = ::write(sigHandle, &one, sizeof(one));
+        const ssize_t ignored = ::send(sigHandle, &byte, 1, MSG_NOSIGNAL | MSG_DONTWAIT);
         (void)ignored;
 #endif
     }
@@ -256,15 +292,20 @@ namespace other::net::sockets
             return;
 
         const socket_t handle = _wakeupSocket.SockHandle();
-#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
         char buf[64];
+#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
         while (::recv(handle, buf, static_cast<int>(sizeof(buf)), 0) > 0)
         {
         }
 #else
-        uint64_t counter = 0;
-        while (::read(handle, &counter, sizeof(counter)) > 0)
+        while (true)
         {
+            const ssize_t n = ::recv(handle, buf, sizeof(buf), MSG_DONTWAIT);
+            if (n > 0)
+                continue;
+            if (n < 0 && errno == EINTR)
+                continue;
+            break;
         }
 #endif
     }
@@ -272,13 +313,12 @@ namespace other::net::sockets
     // Обнуляет потокобезопасный хэндл пробуждения и закрывает системные дескрипторы пробуждения.
     void TCPServer::CleanupWakeup() noexcept
     {
+        std::lock_guard<std::mutex> lock(_wakeupMutex);
         _wakeupSignalHandle.store(INVALID_SOCKET, std::memory_order_release);
         if (_wakeupSocket.IsCreated())
             _wakeupSocket.Close();
-#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
         if (_wakeupWriteSocket.IsCreated())
             _wakeupWriteSocket.Close();
-#endif
     }
 
     // Переводит слушающий сокет в неблокирующий режим и добавляет его (и _wakeupSocket) в _selector при первом PollOnce().
@@ -319,10 +359,14 @@ namespace other::net::sockets
         return true;
     }
 
-    // Принимает все накопившиеся входящие TCP-подключения в цикле до SOCK_EWOULDBLOCK.
+    // Принимает накопившиеся входящие TCP-подключения в цикле до SOCK_EWOULDBLOCK (с лимитом за один тик).
     void TCPServer::HandleAccept()
     {
-        while (_isListening && _socket.IsCreated())
+        // Ограничиваем число принимаемых подключений за один PollOnce() для защиты от голодания существующих клиентов при флуде.
+        constexpr size_t kMaxAcceptsPerTick = 64U;
+        size_t acceptedThisTick = 0;
+
+        while (_isListening && _socket.IsCreated() && acceptedThisTick < kMaxAcceptsPerTick)
         {
             Socket clientSock = _socket.Accept();
             if (!clientSock.IsCreated())
@@ -338,13 +382,16 @@ namespace other::net::sockets
                     continue;
 
                 // При исчерпании лимита файловых дескрипторов временно приостанавливаем наблюдение за слушателем,
-                // чтобы исключить 100% загрузку CPU в цикле PollOnce() до освобождения дескриптора в CloseClientInternal().
+                // чтобы исключить 100% загрузку CPU в цикле PollOnce() до освобождения дескриптора.
                 if (err == SOCK_EMFILE || err == SOCK_ENFILE)
                 {
                     if (_listenerRegistered && !_listenerPaused && _socket.IsCreated())
                     {
                         if (_selector.Modify(_socket, false, false))
-                            _listenerPaused = true;
+                        {
+                            _listenerPaused            = true;
+                            _lastListenerResumeAttempt = std::chrono::steady_clock::now();
+                        }
                     }
                     NotifyError(err, "TCPServer::HandleAccept: file descriptor limit reached");
                     break;
@@ -353,6 +400,8 @@ namespace other::net::sockets
                 NotifyError(err, "TCPServer::HandleAccept: accept failed");
                 break;
             }
+
+            ++acceptedThisTick;
 
             // Проверяем лимит одновременных подключений (защита от перегрузки).
             if (_config.maxClients > 0 && _clients.size() >= _config.maxClients)
@@ -657,7 +706,9 @@ namespace other::net::sockets
         _socket = Socket(family, SOCK_STREAM, IPPROTO_TCP);
         if (!_socket.IsCreated())
         {
-            NotifyError(GET_NET_ERROR(), "TCPServer::Start: socket creation failed");
+            const int err = GET_NET_ERROR();
+            NotifyError(err, "TCPServer::Start: socket creation failed");
+            SET_NET_ERROR(err);
             return false;
         }
 
@@ -672,8 +723,8 @@ namespace other::net::sockets
             {
                 const int err = GET_NET_ERROR();
                 _socket.Close();
-                SET_NET_ERROR(err);
                 NotifyError(err, "TCPServer::Start: SetExclusiveAddressUse failed");
+                SET_NET_ERROR(err);
                 return false;
             }
         }
@@ -690,8 +741,8 @@ namespace other::net::sockets
         {
             const int err = GET_NET_ERROR();
             _socket.Close();
-            SET_NET_ERROR(err);
             NotifyError(err, "TCPServer::Start: bind failed");
+            SET_NET_ERROR(err);
             return false;
         }
 
@@ -700,14 +751,15 @@ namespace other::net::sockets
         {
             const int err = GET_NET_ERROR();
             _socket.Close();
-            SET_NET_ERROR(err);
             NotifyError(err, "TCPServer::Start: listen failed");
+            SET_NET_ERROR(err);
             return false;
         }
 
-        _isListening        = true;
-        _listenerRegistered = false;
-        _listenerPaused     = false;
+        _isListening               = true;
+        _listenerRegistered        = false;
+        _listenerPaused            = false;
+        _lastListenerResumeAttempt = std::chrono::steady_clock::time_point{};
         _stopRequested.store(false, std::memory_order_release);
         // Заранее создаём дескриптор пробуждения, чтобы RequestStop() сработал даже до первого PollOnce().
         InitWakeup();
@@ -716,26 +768,61 @@ namespace other::net::sockets
         return true;
     }
 
-    // Останавливает сервер: отключает всех клиентов, очищает селектор, закрывает слушающий сокет и дескриптор пробуждения.
+    // Останавливает сервер: сбрасывает состояние и освобождает ресурсы до вызова пользовательских колбэков _onDisconnected.
     bool TCPServer::Stop()
     {
         _stopRequested.store(true, std::memory_order_release);
         SignalWakeup();
 
-        DisconnectAll();
-
+        // Помечаем сервер остановленным и освобождаем селектор, пробуждение и слушающий сокет до вызова колбэков.
+        _isListening               = false;
         _selector.Clear();
-        _listenerRegistered = false;
-        _listenerPaused     = false;
+        _listenerRegistered        = false;
+        _listenerPaused            = false;
+        _lastListenerResumeAttempt = std::chrono::steady_clock::time_point{};
 
-        // Освобождаем дескриптор(ы) пробуждения после очистки _selector.
+        // Освобождаем сокеты пробуждения после очистки _selector.
         CleanupWakeup();
 
         bool success = true;
         if (_socket.IsCreated())
             success = _socket.Close();
 
-        _isListening = false;
+        // Переносим таблицу клиентов в локальный контейнер, чтобы закрыть все сокеты даже при исключении в _onDisconnected.
+        auto clientsToClose = std::move(_clients);
+        _clients.clear();
+        _handleToClient.clear();
+
+        // Сначала закрываем все клиентские сокеты и обновляем статистику, исключая утечку дескрипторов.
+        for (auto& [cid, entry] : clientsToClose)
+        {
+            (void)cid;
+            entry.socket.Close();
+        }
+        _stats.totalDisconnected += static_cast<uint64_t>(clientsToClose.size());
+
+        // Уведомляем _onDisconnected по каждому клиенту; при исключении сохраняем первое и пробрасываем после цикла.
+        std::exception_ptr firstException;
+        if (_onDisconnected)
+        {
+            for (const auto& [cid, entry] : clientsToClose)
+            {
+                (void)entry;
+                try
+                {
+                    _onDisconnected(cid, 0);
+                }
+                catch (...)
+                {
+                    if (!firstException)
+                        firstException = std::current_exception();
+                }
+            }
+        }
+
+        if (firstException)
+            std::rethrow_exception(firstException);
+
         return success;
     }
 
@@ -751,6 +838,19 @@ namespace other::net::sockets
     {
         if (!EnsureListenerInSelector())
             return -1;
+
+        // Если слушатель был приостановлен из-за EMFILE/ENFILE, периодически пытаемся возобновить его
+        // (или сразу при отсутствии клиентов), чтобы сервер не остался глухим после освобождения внешних дескрипторов.
+        if (_listenerPaused && _isListening && _listenerRegistered && _socket.IsCreated())
+        {
+            const auto now = std::chrono::steady_clock::now();
+            if (_clients.empty() || (now - _lastListenerResumeAttempt) >= std::chrono::milliseconds(100))
+            {
+                _lastListenerResumeAttempt = now;
+                if (_selector.Modify(_socket, true, false))
+                    _listenerPaused = false;
+            }
+        }
 
         int ready = _selector.Poll(timeoutMs);
         if (ready <= 0)
@@ -847,7 +947,7 @@ namespace other::net::sockets
         {
             int res = PollOnce(pollTimeoutMs);
             if (res < 0 && GET_NET_ERROR() != SOCK_EINTR)
-                break;
+                return false;
         }
 
         return true;

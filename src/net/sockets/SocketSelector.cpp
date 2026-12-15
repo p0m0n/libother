@@ -106,12 +106,8 @@ namespace other::net::sockets
 #endif
     {
 #if LIBOTHER_PLATFORM != LIBOTHER_PLATFORM_WINDOWS
-        // Создаём экземпляр epoll с флагом EPOLL_CLOEXEC (дескриптор не утечёт в дочерние процессы при exec).
-        _epollFd = ::epoll_create1(EPOLL_CLOEXEC);
-        if (_epollFd < 0)
-            SET_NET_ERROR(GET_NET_ERROR());
-        else
-            _epollEvents.resize(_maxEventsPerPoll);
+        // Сначала выделяем рабочие буферы, чтобы при std::bad_alloc не утёк системный дескриптор epoll.
+        _epollEvents.resize(_maxEventsPerPoll);
 #endif
         // Заранее резервируем буфер готовых событий под размер батча.
         _readyEvents.reserve(_maxEventsPerPoll);
@@ -119,6 +115,13 @@ namespace other::net::sockets
         // При заданной начальной ёмкости резервируем память под все соединения заранее.
         if (initialCapacity > 0)
             Reserve(initialCapacity);
+
+#if LIBOTHER_PLATFORM != LIBOTHER_PLATFORM_WINDOWS
+        // Создаём экземпляр epoll с флагом EPOLL_CLOEXEC (дескриптор не утечёт в дочерние процессы при exec).
+        _epollFd = ::epoll_create1(EPOLL_CLOEXEC);
+        if (_epollFd < 0)
+            SET_NET_ERROR(GET_NET_ERROR());
+#endif
     }
 
     // Деструктор: закрывает системный дескриптор epoll на Linux (сами сокеты не трогает).
@@ -306,6 +309,12 @@ namespace other::net::sockets
             const size_t idx = it->second;
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
             LIBOTHER_UNUSED(edgeTriggered);
+            // Если системный дескриптор был переиспользован ОС для нового объекта Socket — сбрасываем устаревшее состояние слота.
+            if (_sockets[idx] != &socket)
+            {
+                _slotStates[idx]      = SlotState{};
+                _pollFds[idx].revents = 0;
+            }
             _pollFds[idx].events = BuildPollEvents(watchRead, watchWrite);
 #else
             epoll_event ev{};
@@ -549,8 +558,9 @@ namespace other::net::sockets
     // Выполняет опрос событий (epoll_wait на Linux за O(K) / WSAPoll на Windows) и заполняет ReadyEvents().
     int SocketSelector::Poll(int timeoutMs)
     {
-        // Очищаем результаты предыдущего опроса и сдвигаем эпоху.
+        // Очищаем результаты предыдущего опроса и сдвигаем эпоху сразу, чтобы ошибка или пустой набор не оставляли устаревших событий.
         _readyEvents.clear();
+        AdvanceEpoch();
 
         if (!IsValid())
         {
@@ -572,8 +582,6 @@ namespace other::net::sockets
             SET_NET_ERROR(GET_NET_ERROR());
             return -1;
         }
-
-        AdvanceEpoch();
 
         if (result == 0)
             return 0;
@@ -658,9 +666,6 @@ namespace other::net::sockets
             }
         }
 
-        // Увеличиваем эпоху за O(1): все старые результаты автоматически считаются устаревшими.
-        AdvanceEpoch();
-
         if (readyCount == 0)
             return 0;
 
@@ -691,6 +696,12 @@ namespace other::net::sockets
     const std::vector<SelectorEvent>& SocketSelector::ReadyEvents() const noexcept
     {
         return _readyEvents;
+    }
+
+    // Очищает буфер готовых событий последнего Poll() (устраняет висячие указатели после перемещения владельца).
+    void SocketSelector::ClearReadyEvents() noexcept
+    {
+        _readyEvents.clear();
     }
 
     // Возвращает главный массив всех отслеживаемых сокетов.

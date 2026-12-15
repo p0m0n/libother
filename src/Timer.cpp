@@ -61,12 +61,18 @@ namespace other::time::timer
         DateTime normEnd;
         NormalizeTimerBounds(startTime, endTime, normStart, normEnd);
 
-        // Увеличиваем генератор ID и независимый счётчик созданных таймеров.
-        _timerId      += 1;
-        _totalCreated += 1;
+        // Подбираем следующий уникальный ненулевой идентификатор, пропуская 0 и избегая коллизий при переполнении.
+        do
+        {
+            ++_timerId;
+            if (_timerId == 0)
+                ++_timerId;
+        } while (_timerList.find(_timerId) != _timerList.end());
 
         // Инициализируем запись таймера в состоянии ожидания запуска (на паузе).
         TimerInfo& timer   = _timerList[_timerId];
+        // Увеличиваем независимый накопительный счётчик созданных таймеров после успешного размещения записи.
+        _totalCreated += 1;
         timer._startTime   = normStart;
         timer._endTime     = normEnd;
         timer._pausedAt    = DateTime::Zero;
@@ -201,9 +207,12 @@ namespace other::time::timer
         const DateTime now = NowForKind(timer._endTime.Kind());
         const int64_t pauseDurationTicks = (now > timer._pausedAt) ? (now.Ticks() - timer._pausedAt.Ticks()) : 0LL;
 
-        // Накапливаем суммарное время пауз и сдвигаем дедлайн срабатывания _endTime вперёд.
+        // Вычисляем новый дедлайн срабатывания до изменения полей таймера (строгая гарантия безопасности исключений).
+        const DateTime newEnd = timer._endTime.AddTicks(pauseDurationTicks);
+
+        // Накапливаем суммарное время пауз, обновляем дедлайн и снимаем флаг паузы.
         timer._pausedTicks += pauseDurationTicks;
-        timer._endTime      = timer._endTime.AddTicks(pauseDurationTicks);
+        timer._endTime      = newEnd;
         timer._pausedAt     = DateTime::Zero;
         timer._paused       = false;
     }

@@ -19,9 +19,19 @@
 
 namespace other::time::timer
 {
+    // Возвращает единственный глобальный экземпляр контроллера таймеров (потокобезопасный синглтон Мейерса).
+    ThreadTimer* ThreadTimer::Instance()
+    {
+        static ThreadTimer instance;
+        return &instance;
+    }
+
     ThreadTimer::ThreadTimer(std::shared_ptr<Timer> timer)
         : _timer(timer ? std::move(timer) : std::make_shared<Timer>())
+        , _workerThreadId()
         , _running(false)
+        , _stopping(false)
+        , _runGeneration(0)
         , _wakeupCounter(0)
     {
     }
@@ -41,57 +51,75 @@ namespace other::time::timer
         // Гарантируем положительный интервал ожидания (не менее 1 мс).
         const int sleepMs = (sleepMilliseconds > 0) ? sleepMilliseconds : 1;
 
-        // Захватываем мьютекс через unique_lock, чтобы при необходимости освободить его на время join().
+        // Захватываем мьютекс через unique_lock, чтобы ожидать завершения остановки или выполнять join() вне блокировки.
         std::unique_lock<std::mutex> startLock(_mutex);
-        if (_running)
+
+        // Защита от самоблокировки, если Start() вызван из самого активного или завершающегося рабочего потока.
+        if (_workerThreadId != std::thread::id() && _workerThreadId == std::this_thread::get_id())
             return;
 
-        // Если предыдущий поток всё ещё joinable (например, после вызова Stop() из колбэка),
-        // переносим его в локальную переменную и ждём завершения ВНЕ мьютекса (защита от AB-BA deadlock).
-        while (_thread.joinable())
+        // Дожидаемся завершения любой параллельной остановки и освобождения предыдущего joinable-потока.
+        while (_stopping || _thread.joinable())
         {
-            // Защита от самоблокировки, если Start() вызван из самого завершающегося рабочего потока.
+            if (_stopping)
+            {
+                // Ждём, пока параллельный Stop() или Start() завершит join() предыдущего рабочего потока.
+                _cond_v.wait(startLock, [this]() { return !_stopping; });
+                continue;
+            }
+
+            // Если контроллер уже запущен другим потоком — повторный запуск не требуется.
+            if (_running)
+                return;
+
+            // Защита от самоблокировки на случай, если поток сменился на текущий.
             if (_thread.get_id() == std::this_thread::get_id())
                 return;
 
-            // Забираем владение старым потоком под мьютексом.
+            // Помечаем фазу остановки и забираем владение старым потоком для join() вне мьютекса.
+            _stopping = true;
             std::thread oldThread = std::move(_thread);
-            // Освобождаем мьютекс, чтобы старый рабочий поток мог корректно выйти из цикла.
             startLock.unlock();
-            // Ожидаем завершения старого потока.
+            _cond_v.notify_all();
             oldThread.join();
-            // Повторно захватываем мьютекс и перепроверяем состояние _running.
+
+            // Возвращаем блокировку, сбрасываем состояние остановки и уведомляем ожидающие потоки.
             startLock.lock();
-            if (_running)
-                return;
+            _workerThreadId = std::thread::id();
+            _stopping = false;
+            _cond_v.notify_all();
         }
 
-        // Устанавливаем флаг активности до запуска рабочего потока.
+        if (_running)
+            return;
+
+        // Увеличиваем поколение запуска и устанавливаем флаг активности до создания потока.
+        const uint64_t myGen = ++_runGeneration;
         _running = true;
 
         try
         {
             // Создаём фоновый рабочий поток под защитой try/catch на случай нехватки ресурсов ОС.
-            _thread = std::thread([this, sleepMs]()
+            _thread = std::thread([this, sleepMs, myGen]()
                 {
                     std::unique_lock<std::mutex> lock(_mutex);
-                    while (_running)
+                    while (_running && _runGeneration == myGen)
                     {
                         // ФАЗА 1: Ожидание задач, если список пуст.
-                        if (_timer->TimerList().empty())
+                        if (_timer->Timers().empty())
                         {
-                            _cond_v.wait(lock, [this]
+                            _cond_v.wait(lock, [this, myGen]
                                 {
-                                    return !_running || !_timer->TimerList().empty();
+                                    return !_running || _runGeneration != myGen || !_timer->Timers().empty();
                                 });
                         }
 
-                        if (!_running)
+                        if (!_running || _runGeneration != myGen)
                             break;
 
                         // ФАЗА 2: Проверяем таймауты и собираем сработавшие колбэки ПОД мьютексом.
                         std::vector<std::shared_ptr<ICallable>> dueCallbacks;
-                        for (const auto& [id, _] : _timer->TimerList())
+                        for (const auto& [id, _] : _timer->Timers())
                         {
                             if (auto cb = _timer->PollDueCallback(id))
                             {
@@ -125,20 +153,24 @@ namespace other::time::timer
 
                         // ФАЗА 4: Ожидание следующего цикла с немедленным пробуждением при изменениях.
                         lock.lock();
-                        if (!_running)
+                        if (!_running || _runGeneration != myGen)
                             break;
 
-                        _cond_v.wait_for(lock, std::chrono::milliseconds(sleepMs), [this, wakeupSnapshot]
+                        _cond_v.wait_for(lock, std::chrono::milliseconds(sleepMs), [this, wakeupSnapshot, myGen]
                             {
-                                return !_running || _wakeupCounter != wakeupSnapshot;
+                                return !_running || _runGeneration != myGen || _wakeupCounter != wakeupSnapshot;
                             });
                     }
                 });
+
+            // Фиксируем идентификатор запущенного рабочего потока до освобождения мьютекса.
+            _workerThreadId = _thread.get_id();
         }
         catch (...)
         {
-            // При ошибке создания std::thread сбрасываем _running в false, чтобы контроллер не завис в активном состоянии.
+            // При ошибке создания std::thread сбрасываем состояние, чтобы контроллер не завис в активном состоянии.
             _running = false;
+            _workerThreadId = std::thread::id();
             throw;
         }
     }
@@ -150,33 +182,56 @@ namespace other::time::timer
         // Флаг необходимости оповестить condition_variable.
         bool needNotify = false;
         {
-            // Захватываем мьютекс для синхронизированного доступа к _running и _thread.
-            std::lock_guard<std::mutex> lock(_mutex);
+            // Захватываем мьютекс через unique_lock для возможного ожидания завершения параллельного Stop().
+            std::unique_lock<std::mutex> lock(_mutex);
+            const bool isWorkerThread = (_workerThreadId != std::thread::id() && _workerThreadId == std::this_thread::get_id());
+
+            // Если другой поток уже выполняет остановку (join), внешние потоки обязаны дождаться завершения,
+            // чтобы Stop() и ~ThreadTimer() никогда не возвращались при живом рабочем потоке.
+            if (_stopping)
+            {
+                if (isWorkerThread)
+                    return;
+
+                _cond_v.wait(lock, [this]() { return !_stopping; });
+                return;
+            }
+
             if (_running)
             {
                 _running = false;
+                ++_runGeneration;
                 ++_wakeupCounter;
                 needNotify = true;
             }
 
-            // Всегда переносим joinable-поток в worker под мьютексом (даже если _running уже false),
+            // Переносим joinable-поток в worker под мьютексом (даже если _running уже false),
             // если Stop() вызван не из самого фонового потока — это устраняет data race, UAF и std::terminate().
-            if (_thread.joinable() && _thread.get_id() != std::this_thread::get_id())
+            if (_thread.joinable() && !isWorkerThread)
             {
+                _stopping = true;
                 worker = std::move(_thread);
+                needNotify = true;
             }
         }
 
-        // Будим рабочий поток вне мьютекса, если флаг _running был переведён в false.
+        // Будим рабочий поток вне мьютекса для немедленного выхода из ожидания.
         if (needNotify)
         {
             _cond_v.notify_all();
         }
 
-        // Дожидаемся завершения рабочего потока без удержания мьютекса.
+        // Дожидаемся завершения рабочего потока без удержания мьютекса, затем снимаем флаг _stopping.
         if (worker.joinable())
         {
             worker.join();
+
+            {
+                std::lock_guard<std::mutex> finishLock(_mutex);
+                _workerThreadId = std::thread::id();
+                _stopping = false;
+            }
+            _cond_v.notify_all();
         }
     }
 

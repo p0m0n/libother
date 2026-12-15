@@ -68,11 +68,10 @@ namespace other::net::sockets
     {
     }
 
-    // Конструктор с автоопределением семейства (IPv6 при наличии ':' в host, иначе IPv4 с Dual-Stack).
+    // Конструктор с автоопределением семейства протоколов через Connect(host, port).
     TCPClient::TCPClient(const std::string& host, int port, const ClientConfig& config) : TCPClient(config)
     {
-        const int family = (host.find(':') != std::string::npos) ? AF_INET6 : AF_INET;
-        Connect(family, host, port);
+        Connect(host, port);
     }
 
     // Конструктор с явным семейством протоколов (AF_INET или AF_INET6).
@@ -151,15 +150,8 @@ namespace other::net::sockets
             ApplyPostConnectOptions();
     }
 
-    // Подключается к хосту/порту, автоматически выбирая IPv6 (с Dual-Stack) при наличии ':' или IPv4.
+    // Подключается к хосту/порту с учётом BindLocal(), литералов IPv4/IPv6 и DNS-разрешения AF_UNSPEC.
     bool TCPClient::Connect(const std::string& host, int port, int timeoutMs)
-    {
-        const int family = (host.find(':') != std::string::npos) ? AF_INET6 : AF_INET;
-        return Connect(family, host, port, timeoutMs);
-    }
-
-    // Подключается к серверу с указанным семейством адресов и таймаутом.
-    bool TCPClient::Connect(int family, const std::string& host, int port, int timeoutMs)
     {
         if (host.empty() || port < 0 || port > 65535)
         {
@@ -167,7 +159,87 @@ namespace other::net::sockets
             return false;
         }
 
-        // Сохраняем параметры подключения для возможности Reconnect().
+        // Если сокет уже привязан через BindLocal(), используем именно его семейство адресов (включая Dual-Stack).
+        if (_socket.IsCreated() && _boundLocally)
+            return Connect(_socket.AddressFamily(), host, port, timeoutMs);
+
+        // Явный IPv6-литерал содержит двоеточие.
+        if (host.find(':') != std::string::npos)
+            return Connect(AF_INET6, host, port, timeoutMs);
+
+        // Явный IPv4-литерал определяем напрямую через inet_pton без обращения к DNS.
+        in_addr ipv4Addr{};
+        if (::inet_pton(AF_INET, host.c_str(), &ipv4Addr) == 1)
+            return Connect(AF_INET, host, port, timeoutMs);
+
+        // Для доменных имён определяем семейство адресов через getaddrinfo(AF_UNSPEC) с поддержкой IPv6-only и Dual-Stack.
+#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
+        (void)Socket::SupportsIPv4();
+#endif
+        addrinfo hints{};
+        hints.ai_family   = AF_UNSPEC;
+        hints.ai_socktype = SOCK_STREAM;
+
+        int firstFamily    = 0;
+        int fallbackFamily = 0;
+
+        addrinfo* resolved = nullptr;
+        if (::getaddrinfo(host.c_str(), nullptr, &hints, &resolved) == 0 && resolved != nullptr)
+        {
+            for (const addrinfo* cur = resolved; cur != nullptr; cur = cur->ai_next)
+            {
+                if (cur->ai_family != AF_INET && cur->ai_family != AF_INET6)
+                    continue;
+
+                if (firstFamily == 0)
+                {
+                    firstFamily = cur->ai_family;
+                }
+                else if (cur->ai_family != firstFamily && fallbackFamily == 0)
+                {
+                    fallbackFamily = cur->ai_family;
+                    break;
+                }
+            }
+            ::freeaddrinfo(resolved);
+        }
+
+        if (firstFamily == 0)
+            firstFamily = AF_INET;
+
+        if (Connect(firstFamily, host, port, timeoutMs))
+            return true;
+
+        // Если домен разрешается в оба семейства (например, localhost), пробуем второе семейство при неудаче первого.
+        if (fallbackFamily != 0)
+            return Connect(fallbackFamily, host, port, timeoutMs);
+
+        return false;
+    }
+
+    // Подключается к серверу с указанным семейством адресов и таймаутом.
+    bool TCPClient::Connect(int family, const std::string& host, int port, int timeoutMs)
+    {
+        // Сначала валидируем семейство, аргументы и совместимость с BindLocal() до изменения состояния и закрытия сокета.
+        if (family != AF_INET && family != AF_INET6)
+        {
+            SET_NET_ERROR(SOCK_EAFNOSUPPORT);
+            return false;
+        }
+
+        if (host.empty() || port < 0 || port > 65535)
+        {
+            SET_NET_ERROR(SOCK_EINVAL);
+            return false;
+        }
+
+        if (_socket.IsCreated() && _boundLocally && _socket.AddressFamily() != family)
+        {
+            SET_NET_ERROR(SOCK_EAFNOSUPPORT);
+            return false;
+        }
+
+        // Сохраняем параметры подключения для возможности Reconnect() только после успешной валидации.
         _lastHost        = host;
         _lastPort        = port;
         _lastFamily      = family;
@@ -179,16 +251,7 @@ namespace other::net::sockets
         if (_socket.IsCreated() && !_boundLocally)
             _socket.Close();
 
-        if (_socket.IsCreated() && _boundLocally)
-        {
-            // Проверяем, что семейство привязанного через BindLocal() сокета совпадает с целевым family.
-            if (_socket.AddressFamily() != family)
-            {
-                SET_NET_ERROR(SOCK_EAFNOSUPPORT);
-                return false;
-            }
-        }
-        else if (!_socket.IsCreated())
+        if (!_socket.IsCreated())
         {
             if (!CreateAndConfigureSocket(family))
                 return false;

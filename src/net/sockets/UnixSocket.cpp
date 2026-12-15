@@ -16,6 +16,7 @@
  */
 
 #include "UnixSocket.h"
+#include "private/PrivateNet.hpp"
 
 
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
@@ -99,6 +100,9 @@ namespace other::net::sockets
 
     void UnixSocket::CleanupBoundPath() noexcept
     {
+        // Сохраняем текущий код ошибки потока, чтобы удаление файла сокета не перезаписало errno/WSAGetLastError().
+        const int savedError = GET_NET_ERROR();
+
         // Если автоудаление включено и путь был привязан этим объектом, удаляем файл сокета с диска.
         if (_autoUnlink && !_boundPath.empty())
         {
@@ -107,6 +111,9 @@ namespace other::net::sockets
 
         // Очищаем сохранённый путь, чтобы не пытаться удалить его повторно.
         _boundPath.clear();
+
+        // Восстанавливаем исходный код ошибки потока.
+        SET_NET_ERROR(savedError);
     }
 
 
@@ -130,9 +137,15 @@ namespace other::net::sockets
 
     UnixSocket::~UnixSocket() noexcept
     {
+        // Сохраняем код ошибки потока, чтобы разрушение объекта не затирало errno/WSAGetLastError().
+        const int savedError = GET_NET_ERROR();
+
         // Сначала закрываем дескриптор ОС, затем (если нужно) удаляем привязанный файл сокета.
         _socket.Dispose();
         CleanupBoundPath();
+
+        // Восстанавливаем исходный код ошибки потока.
+        SET_NET_ERROR(savedError);
     }
 
     UnixSocket::UnixSocket(UnixSocket&& other) noexcept
@@ -208,6 +221,13 @@ namespace other::net::sockets
 
     bool UnixSocket::CreatePair(UnixSocket& first, UnixSocket& second, int type) noexcept
     {
+        // Отклоняем передачу одного и того же объекта в оба параметра (иначе второй дескриптор утечёт/затрёт первый).
+        if (&first == &second)
+        {
+            SET_NET_ERROR(SOCK_EINVAL);
+            return false;
+        }
+
         // Сбрасываем выходные объекты на случай, если в них уже лежали открытые сокеты.
         first.Dispose();
         second.Dispose();
@@ -357,11 +377,15 @@ namespace other::net::sockets
             UnlinkPath(path);
         }
 
+        // Заранее резервируем память под _boundPath ДО ::bind(), чтобы присваивание ниже не могло
+        // выбросить std::bad_alloc после успешного создания файла сокета на диске.
+        _boundPath.reserve(path.size());
+
         // Выполняем системную привязку ::bind() к файловому пути.
         if (::bind(_socket.SockHandle(), reinterpret_cast<const sockaddr*>(&addr), addrLen) == SOCKET_ERROR)
             return false;
 
-        // Запоминаем привязанный путь для последующего автоудаления при закрытии.
+        // Запоминаем привязанный путь для последующего автоудаления при закрытии (аллокация не требуется).
         _boundPath = path;
         return true;
     }
@@ -398,15 +422,32 @@ namespace other::net::sockets
         if (!BuildUnixAddress(path, addr, addrLen))
             return false;
 
-        // Выполняем подключение, повторяя системный вызов при прерывании сигналом (EINTR).
-        while (true)
-        {
-            if (::connect(_socket.SockHandle(), reinterpret_cast<const sockaddr*>(&addr), addrLen) != SOCKET_ERROR)
-                return true;
+        // Выполняем системный вызов подключения к Unix-сокету.
+        if (::connect(_socket.SockHandle(), reinterpret_cast<const sockaddr*>(&addr), addrLen) != SOCKET_ERROR)
+            return true;
 
-            if (GET_NET_ERROR() != SOCK_EINTR)
+        const int err = GET_NET_ERROR();
+#if LIBOTHER_PLATFORM != LIBOTHER_PLATFORM_WINDOWS
+        // На Linux при прерывании ::connect() сигналом EINTR подключение продолжается в ядре:
+        // нельзя повторно вызывать ::connect() — ждём POLLOUT через PollSingle и проверяем SO_ERROR.
+        if (err == SOCK_EINTR)
+        {
+            short revents = 0;
+            const int pollRes = PollSingle(_socket.SockHandle(), POLLOUT, -1, revents);
+            if (pollRes > 0)
+            {
+                const int sockErr = _socket.SockError();
+                if (sockErr == 0 && (revents & (POLLERR | POLLHUP | POLLNVAL)) == 0)
+                    return true;
+
+                SET_NET_ERROR(sockErr > 0 ? sockErr : SOCK_ECONNREFUSED);
                 return false;
+            }
+            return false;
         }
+#endif
+        SET_NET_ERROR(err);
+        return false;
     }
 
 
@@ -529,7 +570,12 @@ namespace other::net::sockets
                                        reinterpret_cast<const sockaddr*>(&addr),
                                        addrLen);
             if (sent != SOCKET_ERROR)
+            {
+                // Учитываем успешно отправленные байты в статистике базового сокета.
+                if (sent > 0)
+                    _socket.RecordBytesSent(static_cast<size_t>(sent));
                 return static_cast<int>(sent);
+            }
 
             if (GET_NET_ERROR() != SOCK_EINTR)
                 return -1;
@@ -577,6 +623,10 @@ namespace other::net::sockets
                                           &senderLen);
             if (recvd != SOCKET_ERROR)
             {
+                // Учитываем принятые байты в статистике базового сокета (кроме MSG_PEEK).
+                if (recvd > 0 && (flags & MSG_PEEK) == 0)
+                    _socket.RecordBytesRecv(static_cast<size_t>(recvd));
+
                 // Если отправитель привязан к файлу, извлекаем его строковый путь.
                 outPath = ExtractUnixPath(senderAddr, senderLen);
                 return static_cast<int>(recvd);
@@ -771,11 +821,24 @@ namespace other::net::sockets
 
     bool UnixSocket::UnlinkPath(const std::string& path) noexcept
     {
-        // Пустой путь удалять не пытаемся.
+        // Пустой путь недопустим: фиксируем SOCK_EINVAL и возвращаем false.
         if (path.empty())
+        {
+            SET_NET_ERROR(SOCK_EINVAL);
             return false;
+        }
 
-        // std::remove кроссплатформенно удаляет файл сокета и на Windows, и на Linux.
-        return (std::remove(path.c_str()) == 0);
+#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
+        // На Windows удаляем файл сокета через DeleteFileA и переносим код ошибки Win32 в GET_NET_ERROR().
+        if (::DeleteFileA(path.c_str()) == 0)
+        {
+            SET_NET_ERROR(static_cast<int>(::GetLastError()));
+            return false;
+        }
+        return true;
+#else
+        // На Linux ::unlink() удаляет файл сокета и напрямую устанавливает errno (GET_NET_ERROR()).
+        return (::unlink(path.c_str()) == 0);
+#endif
     }
 }

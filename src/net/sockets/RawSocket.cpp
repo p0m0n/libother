@@ -352,12 +352,16 @@ namespace other::net::sockets
         constexpr int sendFlags = MSG_NOSIGNAL;
 #endif
 
+        // Для 0-байтной отправки с data == nullptr передаём адрес фиктивного байта на стеке (избегаем nullptr в ::sendto).
+        const char emptyByte   = 0;
+        const char* payloadPtr = (size == 0 && data == nullptr) ? &emptyByte : reinterpret_cast<const char*>(data);
+
         // Отправляем пакет, автоматически повторяя системный вызов при прерывании сигналом EINTR.
         while (true)
         {
             const int bytesSent = static_cast<int>(::sendto(
                 _socket.SockHandle(),
-                reinterpret_cast<const char*>(data),
+                payloadPtr,
                 static_cast<int>(size),
                 sendFlags,
                 reinterpret_cast<const sockaddr*>(&destAddr),
@@ -365,6 +369,9 @@ namespace other::net::sockets
 
             if (bytesSent >= 0)
             {
+                // Учитываем успешно отправленные байты в статистике базового сокета.
+                if (bytesSent > 0)
+                    _socket.RecordBytesSent(static_cast<size_t>(bytesSent));
                 return bytesSent;
             }
 
@@ -420,6 +427,9 @@ namespace other::net::sockets
 
             if (bytesReceived >= 0)
             {
+                // Учитываем успешно принятые байты в статистике базового сокета.
+                if (bytesReceived > 0)
+                    _socket.RecordBytesRecv(static_cast<size_t>(bytesReceived));
                 break;
             }
 
@@ -473,7 +483,8 @@ namespace other::net::sockets
             return 0;
         }
 
-        uint32_t sum = 0;
+        // Используем 64-битный аккумулятор, чтобы исключить переполнение на буферах больше 128 КБ.
+        uint64_t sum = 0;
         size_t index = 0;
 
         // Суммируем 16-битные слова в сетевом порядке байтов (big-endian), чтобы результат не зависел от endianness и выравнивания указателя data.
@@ -492,14 +503,14 @@ namespace other::net::sockets
             sum += static_cast<uint16_t>(static_cast<uint16_t>(data[index]) << 8U);
         }
 
-        // Складываем переполнения из старших 16 бит обратно в младшие 16 бит (one's complement carry).
+        // Складываем переполнения из старших битов обратно в младшие 16 бит (one's complement carry).
         while ((sum >> 16U) != 0)
         {
-            sum = (sum & 0xFFFFU) + (sum >> 16U);
+            sum = (sum & 0xFFFFULL) + (sum >> 16U);
         }
 
         // Возвращаем побитовую инверсию (дополнение до единицы) в порядке байтов хоста.
-        return static_cast<uint16_t>(~sum & 0xFFFFU);
+        return static_cast<uint16_t>(~sum & 0xFFFFULL);
     }
 
     bool RawSocket::VerifyChecksum(const uint8_t* data, size_t size) noexcept

@@ -44,6 +44,7 @@ namespace other::net::sockets
             outIndex = value;
             return true;
         }
+
     }
 
     // Проверяет, что сокет создан; если дескриптор невалиден, записывает SOCK_EBADF в GET_NET_ERROR().
@@ -315,6 +316,18 @@ namespace other::net::sockets
         if (!EnsureCreated())
             return false;
 
+#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
+        // Защита от порядка разрушения статических объектов: если WSACleanup() уже был выполнен,
+        // системный вызов ::closesocket() небезопасен — просто помечаем сокет закрытым.
+        if (!IsWSAInitialized().load(std::memory_order_acquire))
+        {
+            _handle  = INVALID_SOCKET;
+            _close_t = other::time::DateTime::Now();
+            SET_NET_ERROR(SOCK_NOTINITIALISED);
+            return false;
+        }
+#endif
+
         if (timeout > 0)
         {
             // Округляем миллисекунды вверх до целых секунд без риска переполнения (timeout + 999):
@@ -357,6 +370,8 @@ namespace other::net::sockets
     uint64_t Socket::BytesSent() const noexcept    { return _bytesSent; }
     uint64_t Socket::BytesRecv() const noexcept    { return _bytesRecv; }
     void Socket::ResetStats() noexcept             { _bytesSent = 0; _bytesRecv = 0; }
+    void Socket::RecordBytesSent(size_t bytes) noexcept { _bytesSent += static_cast<uint64_t>(bytes); }
+    void Socket::RecordBytesRecv(size_t bytes) noexcept { _bytesRecv += static_cast<uint64_t>(bytes); }
 
     // Запрашивает и очищает отложенный код ошибки сокета из ядра ОС (опция SO_ERROR).
     int Socket::SockError() const noexcept
@@ -921,26 +936,55 @@ namespace other::net::sockets
         if (ret > 0)
         {
             // Флаги ошибки, обрыва или невалидного дескриптора означают потерю соединения.
+            // Не вызываем SockError(), чтобы не очищать отложенный SO_ERROR до проверки вызывающим кодом.
             if (revents & (POLLERR | POLLHUP | POLLNVAL))
-            {
-                const int sockErr = SockError();
-                if (sockErr > 0)
-                    SET_NET_ERROR(sockErr);
                 return false;
-            }
 
-            // Для TCP при POLLIN подглядываем 1 байт с MSG_PEEK: возврат 0 означает TCP FIN от пира.
-            // (Для UDP 0-байтная датаграмма валидна, поэтому проверка n == 0 применяется только к SOCK_STREAM.)
+            // Для TCP при POLLIN проверяем, есть ли реальные данные или пришёл TCP FIN от пира.
+            // (Для UDP 0-байтная датаграмма валидна, поэтому проверка применяется только к SOCK_STREAM.)
             if (_type == SOCK_STREAM && (revents & POLLIN))
             {
                 char peekByte = 0;
-                int peekFlags = MSG_PEEK;
-#if LIBOTHER_PLATFORM != LIBOTHER_PLATFORM_WINDOWS
-                // На Linux добавляем MSG_DONTWAIT, чтобы исключить блокировку при гонке с чтением.
-                peekFlags |= MSG_DONTWAIT;
-#endif
-                // Повторяем системный вызов при прерывании сигналом ОС (SOCK_EINTR).
                 int n = 0;
+#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
+                // Сначала проверяем FIONREAD: если в буфере ядра есть данные, соединение живо без вызова recv().
+                u_long available = 0;
+                if (::ioctlsocket(_handle, FIONREAD, &available) != SOCKET_ERROR && available > 0)
+                    return true;
+
+                // Если FIONREAD == 0 (FIN/EOF или ложное пробуждение), временно включаем неблокирующий режим
+                // на блокирующем сокете, чтобы MSG_PEEK гарантированно не заблокировал поток.
+                bool toggledNonBlocking = false;
+                if (_blocking)
+                {
+                    u_long nonBlockingMode = 1;
+                    if (::ioctlsocket(_handle, FIONBIO, &nonBlockingMode) == 0)
+                        toggledNonBlocking = true;
+                }
+
+                n = static_cast<int>(::recv(_handle, &peekByte, 1, MSG_PEEK));
+                const int recvErr = (n == SOCKET_ERROR) ? GET_NET_ERROR() : 0;
+
+                // Сразу восстанавливаем исходный блокирующий режим сокета.
+                if (toggledNonBlocking)
+                {
+                    u_long blockingMode = 0;
+                    ::ioctlsocket(_handle, FIONBIO, &blockingMode);
+                }
+
+                if (n == 0)
+                    return false;
+
+                if (n == SOCKET_ERROR)
+                {
+                    SET_NET_ERROR(recvErr);
+                    if (!IsWouldBlockError(recvErr))
+                        return false;
+                }
+#else
+                // На Linux добавляем MSG_DONTWAIT, чтобы исключить блокировку при гонке с чтением.
+                constexpr int peekFlags = MSG_PEEK | MSG_DONTWAIT;
+                // Повторяем системный вызов при прерывании сигналом ОС (SOCK_EINTR).
                 do
                 {
                     n = static_cast<int>(::recv(_handle, &peekByte, 1, peekFlags));
@@ -957,6 +1001,7 @@ namespace other::net::sockets
                     if (!IsWouldBlockError(err))
                         return false;
                 }
+#endif
             }
         }
 
@@ -1331,7 +1376,26 @@ namespace other::net::sockets
         // Закрываем сокет только если он открыт, чтобы не перезаписывать GET_NET_ERROR() и не маскировать ошибку Close().
         bool result = true;
         if (!IsClosed())
+        {
             result = Close();
+#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
+            // На Windows при неблокирующем сокете с включённым SO_LINGER вызов Close() может вернуть WSAEWOULDBLOCK
+            // и оставить _handle валидным: отключаем SO_LINGER и повторно закрываем сокет, чтобы не утекал дескриптор.
+            if (!result && _handle != INVALID_SOCKET && GET_NET_ERROR() == WSAEWOULDBLOCK)
+            {
+                const linger lg = { 0, 0 };
+                ::setsockopt(_handle, SOL_SOCKET, SO_LINGER, reinterpret_cast<const char*>(&lg), sizeof(lg));
+                if (::closesocket(_handle) != SOCKET_ERROR)
+                {
+                    result = true;
+                }
+                else
+                {
+                    SET_NET_ERROR(GET_NET_ERROR());
+                }
+            }
+#endif
+        }
 
         _family    = 0;
         _type      = 0;
@@ -1891,6 +1955,34 @@ namespace other::net::sockets
             return false;
         }
 
+        // Считываем текущие опции через готовые методы Socket для восстановления при пересоздании дескриптора.
+        const bool wasBlocking  = IsBlocking();
+        const bool wasNoDelay   = (_type == SOCK_STREAM && (_family == AF_INET || _family == AF_INET6)) && IsNoDelay();
+        const bool wasKeepAlive = IsKeepAlive();
+        const bool wasReuseAddr = IsReuseAddress();
+        const int  wasRcvTimeo  = GetRecvTimeout();
+        const int  wasSndTimeo  = GetSendTimeout();
+
+        // Пересоздаёт системный сокет с восстановлением опций через методы Socket перед следующей попыткой.
+        auto recreateSocket = [&]() -> bool
+        {
+            CLOSE_SOCKET(_handle);
+            _handle = ::socket(_family, _type, _protocol);
+            if (_handle == INVALID_SOCKET)
+                return false;
+
+            const int savedErr = GET_NET_ERROR();
+            if (_family == AF_INET6 && dualMode) SetDualMode(true);
+            if (wasReuseAddr)                    SetReuseAddress(true);
+            if (wasKeepAlive)                    SetKeepAlive(true);
+            if (wasNoDelay)                      SetNoDelay(true);
+            if (wasRcvTimeo > 0)                 SetRecvTimeout(wasRcvTimeo);
+            if (wasSndTimeo > 0)                 SetSendTimeout(wasSndTimeo);
+            SET_NET_ERROR(savedErr);
+
+            return wasBlocking ? true : SetBlocking(false);
+        };
+
         bool success = false;
         int lastErr  = SOCK_EHOSTUNREACH;
 
@@ -1941,6 +2033,12 @@ namespace other::net::sockets
                 }
             }
 #endif
+            // При неудачной попытке и наличии следующего адреса пересоздаём дескриптор с сохранением опций.
+            if (ptr->ai_next != nullptr && !recreateSocket())
+            {
+                lastErr = GET_NET_ERROR();
+                break;
+            }
         }
 
         ::freeaddrinfo(res);
@@ -1986,6 +2084,13 @@ namespace other::net::sockets
             return false;
         }
 
+        // Считываем текущие опции через готовые методы Socket до переключения в неблокирующий режим.
+        const bool wasNoDelay   = (_type == SOCK_STREAM && (_family == AF_INET || _family == AF_INET6)) && IsNoDelay();
+        const bool wasKeepAlive = IsKeepAlive();
+        const bool wasReuseAddr = IsReuseAddress();
+        const int  wasRcvTimeo  = GetRecvTimeout();
+        const int  wasSndTimeo  = GetSendTimeout();
+
         // Запоминаем исходный режим блокировки и временно переводим сокет в неблокирующий режим.
         const bool wasBlocking = IsBlocking();
         if (wasBlocking && !SetBlocking(false))
@@ -1997,17 +2102,23 @@ namespace other::net::sockets
             return false;
         }
 
-        // Закрывает и пересоздаёт системный дескриптор, чтобы не оставлять зависшее SYN-рукопожатие.
-        auto resetSocketForNextAttempt = [&]() noexcept -> bool
+        // Закрывает и пересоздаёт системный дескриптор с восстановлением опций через методы Socket.
+        auto resetSocketForNextAttempt = [&]() -> bool
         {
             CLOSE_SOCKET(_handle);
             _handle = ::socket(_family, _type, _protocol);
             if (_handle == INVALID_SOCKET)
                 return false;
 
-            // Восстанавливаем Dual-Stack и неблокирующий режим на новом дескрипторе.
-            if (_family == AF_INET6 && dualMode)
-                SetDualMode(true);
+            const int savedErr = GET_NET_ERROR();
+            if (_family == AF_INET6 && dualMode) SetDualMode(true);
+            if (wasReuseAddr)                    SetReuseAddress(true);
+            if (wasKeepAlive)                    SetKeepAlive(true);
+            if (wasNoDelay)                      SetNoDelay(true);
+            if (wasRcvTimeo > 0)                 SetRecvTimeout(wasRcvTimeo);
+            if (wasSndTimeo > 0)                 SetSendTimeout(wasSndTimeo);
+            SET_NET_ERROR(savedErr);
+
             return SetBlocking(false);
         };
 
@@ -2036,12 +2147,19 @@ namespace other::net::sockets
 #if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
                 (err == WSAEWOULDBLOCK || err == WSAEINPROGRESS);
 #else
-                (err == EINPROGRESS || err == EWOULDBLOCK);
+                // На Linux при прерывании ::connect() сигналом EINTR рукопожатие продолжается в ядре:
+                // ждём POLLOUT и проверяем SO_ERROR аналогично EINPROGRESS.
+                (err == EINPROGRESS || err == EWOULDBLOCK || err == EINTR);
 #endif
-            // Мгновенный отказ (например, ECONNREFUSED/ENETUNREACH) — пробуем следующий адрес из списка.
+            // Мгновенный отказ (например, ECONNREFUSED/ENETUNREACH) — пересоздаём сокет и пробуем следующий адрес.
             if (!inProgress)
             {
                 lastErr = err;
+                if (ptr->ai_next != nullptr && !resetSocketForNextAttempt())
+                {
+                    lastErr = GET_NET_ERROR();
+                    break;
+                }
                 continue;
             }
 
@@ -2583,8 +2701,13 @@ namespace other::net::sockets
             return -1;
         }
 
-        // Отправляем данные через ::send() с автоматическим MSG_NOSIGNAL на Linux.
-        int result = static_cast<int>(::send(_handle, data, size, ApplyNoSignalFlag(flags)));
+        // Отправляем данные через ::send() с автоматическим MSG_NOSIGNAL и повтором при SOCK_EINTR на Linux.
+        int result = SOCKET_ERROR;
+        do
+        {
+            result = static_cast<int>(::send(_handle, data, size, ApplyNoSignalFlag(flags)));
+        }
+        while (result == SOCKET_ERROR && GET_NET_ERROR() == SOCK_EINTR);
         if (result == SOCKET_ERROR)
         {
             int error = GET_NET_ERROR();
@@ -2705,12 +2828,18 @@ namespace other::net::sockets
             if (!PrepareTargetAddress(_family, dualMode, ptr->ai_addr, static_cast<socklen_t>(ptr->ai_addrlen), targetAddr, targetLen))
                 continue;
 
-            bytesSent = static_cast<int>(::sendto(_handle, data, size, ApplyNoSignalFlag(flags), reinterpret_cast<const sockaddr*>(&targetAddr), targetLen));
+            // Повторяем системный вызов ::sendto() при прерывании сигналом ОС (SOCK_EINTR).
+            do
+            {
+                bytesSent = static_cast<int>(::sendto(_handle, data, size, ApplyNoSignalFlag(flags), reinterpret_cast<const sockaddr*>(&targetAddr), targetLen));
+            }
+            while (bytesSent == SOCKET_ERROR && GET_NET_ERROR() == SOCK_EINTR);
+
             if (bytesSent != SOCKET_ERROR)
                 break;
 
             lastErr = GET_NET_ERROR();
-            if (IsWouldBlockError(lastErr) || lastErr == SOCK_EINTR)
+            if (IsWouldBlockError(lastErr))
                 break;
         }
 
@@ -2758,7 +2887,13 @@ namespace other::net::sockets
             return -1;
         }
 
-        int result = static_cast<int>(::recv(_handle, data, size, flags));
+        // Принимаем данные через ::recv(), прозрачно повторяя системный вызов при SOCK_EINTR на Linux.
+        int result = SOCKET_ERROR;
+        do
+        {
+            result = static_cast<int>(::recv(_handle, data, size, flags));
+        }
+        while (result == SOCKET_ERROR && GET_NET_ERROR() == SOCK_EINTR);
         if (result == SOCKET_ERROR)
         {
             int error = GET_NET_ERROR();
@@ -2808,7 +2943,14 @@ namespace other::net::sockets
         sockaddr_storage clientAddr = {};
         socklen_t addrLen = sizeof(clientAddr);
 
-        int result = static_cast<int>(::recvfrom(_handle, data, size, flags, reinterpret_cast<sockaddr*>(&clientAddr), &addrLen));
+        // Принимаем датаграмму через ::recvfrom(), повторяя вызов при SOCK_EINTR и сбрасывая addrLen.
+        int result = SOCKET_ERROR;
+        do
+        {
+            addrLen = sizeof(clientAddr);
+            result  = static_cast<int>(::recvfrom(_handle, data, size, flags, reinterpret_cast<sockaddr*>(&clientAddr), &addrLen));
+        }
+        while (result == SOCKET_ERROR && GET_NET_ERROR() == SOCK_EINTR);
         if (result == SOCKET_ERROR)
         {
             int error = GET_NET_ERROR();
@@ -3114,31 +3256,8 @@ namespace other::net::sockets
         if (!EnsureCreated())
             return false;
 
-#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
-        // На Windows WSAPoll с events == 0 ведёт себя непредсказуемо; используем ::select() с exceptfds.
-        fd_set exceptSet;
-        FD_ZERO(&exceptSet);
-        FD_SET(_handle, &exceptSet);
-
-        timeval tv = {};
-        timeval* pTimeout = nullptr;
-        if (timeoutMs >= 0)
-        {
-            tv.tv_sec  = static_cast<decltype(tv.tv_sec)>(timeoutMs / 1000);
-            tv.tv_usec = static_cast<decltype(tv.tv_usec)>((timeoutMs % 1000) * 1000);
-            pTimeout   = &tv;
-        }
-
-        int result = ::select(0, nullptr, nullptr, &exceptSet, pTimeout);
-        if (result == SOCKET_ERROR)
-        {
-            SET_NET_ERROR(GET_NET_ERROR());
-            return false;
-        }
-
-        return (result > 0 && FD_ISSET(_handle, &exceptSet) != 0);
-#else
-        // На Linux ошибки (POLLERR/POLLHUP/POLLNVAL) возвращаются в revents автоматически даже при events == 0.
+        // И в WSAPoll (Windows), и в poll (Linux) флаги POLLERR/POLLHUP/POLLNVAL
+        // возвращаются в revents автоматически даже при events == 0.
         short revents = 0;
         int result = PollSingle(_handle, 0, timeoutMs, revents);
         if (result < 0)
@@ -3148,6 +3267,5 @@ namespace other::net::sockets
         }
 
         return (result > 0 && (revents & (POLLERR | POLLHUP | POLLNVAL)) != 0);
-#endif
     }
 }

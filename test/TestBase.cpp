@@ -298,8 +298,8 @@ int main()
     const std::vector<uint8_t> sampleDer(sampleDerStr.begin(), sampleDerStr.end());
     std::string pemOut;
     std::vector<uint8_t> derDecoded;
-    const bool pemEncOk = base::EncodePem(sampleDer, pemOut, PEM_BEGIN_CERTIFICATE, PEM_END_CERTIFICATE);
-    const bool pemDecOk = base::DecodePem(pemOut, derDecoded, PEM_BEGIN_CERTIFICATE, PEM_END_CERTIFICATE);
+    const bool pemEncOk = base::EncodePem(sampleDer, pemOut, base::PEM::PEM_BEGIN_CERTIFICATE, base::PEM::PEM_END_CERTIFICATE);
+    const bool pemDecOk = base::DecodePem(pemOut, derDecoded, base::PEM::PEM_BEGIN_CERTIFICATE, base::PEM::PEM_END_CERTIFICATE);
     std::cout << "    [" << ((pemEncOk && pemDecOk && derDecoded == sampleDer) ? " OK " : "FAIL") << "] => PEM_BEGIN_CERTIFICATE round-trip" << std::endl;
 
     return 0;

@@ -337,14 +337,28 @@ namespace other::net::sockets
         if (1U > maxSize - baseOffset || text.size() > maxSize - baseOffset - 1U)
             throw std::length_error("ByteBuffer::WriteCString: size overflow.");
 
+        // Проверяем самопересечение (text указывает внутрь _data) ДО возможной реаллокации.
+        const uint8_t* src       = reinterpret_cast<const uint8_t*>(text.data());
+        const uint8_t* dataBegin = _data.data();
+        const uint8_t* dataEnd   = dataBegin + _data.size();
+        const bool isSelfAliased = (!text.empty()) && (dataBegin != nullptr) &&
+                                   !std::less<const uint8_t*>{}(src, dataBegin) &&
+                                   std::less<const uint8_t*>{}(src, dataEnd);
+        // Сохраняем смещение источника внутри _data на случай перевыделения буфера.
+        const size_t srcOffset   = isSelfAliased ? static_cast<size_t>(src - dataBegin) : 0U;
+
         // Резервируем место сразу под строку и '\0' с геометрическим ростом.
         const size_t requiredSize = baseOffset + text.size() + 1U;
         EnsureCapacity(requiredSize);
-		
-		// Сначала записываем символы строки.
+
+        // Перевычисляем указатель строки после возможной реаллокации _data (исключаем UAF).
+        if (isSelfAliased)
+            text = std::string_view(reinterpret_cast<const char*>(_data.data() + srcOffset), text.size());
+
+        // Сначала записываем символы строки.
         WriteString(text);
-		
-		// Затем добавляем нуль-терминатор.
+
+        // Затем добавляем нуль-терминатор.
         Write<uint8_t>(0);
     }
 
@@ -365,14 +379,42 @@ namespace other::net::sockets
         if (sizeof(uint32_t) > maxSize - baseOffset || text.size() > maxSize - baseOffset - sizeof(uint32_t))
             throw std::length_error("ByteBuffer::WriteLengthPrefixedString: size overflow.");
 
+        // Проверяем самопересечение (text указывает внутрь _data) ДО реаллокации и записи префикса длины.
+        const uint8_t* src       = reinterpret_cast<const uint8_t*>(text.data());
+        const uint8_t* dataBegin = _data.data();
+        const uint8_t* dataEnd   = dataBegin + _data.size();
+        const bool isSelfAliased = (!text.empty()) && (dataBegin != nullptr) &&
+                                   !std::less<const uint8_t*>{}(src, dataBegin) &&
+                                   std::less<const uint8_t*>{}(src, dataEnd);
+        // Сохраняем смещение источника внутри _data на случай перевыделения буфера.
+        const size_t srcOffset   = isSelfAliased ? static_cast<size_t>(src - dataBegin) : 0U;
+
         // Резервируем итоговый объём заранее с геометрическим ростом.
         const size_t requiredSize = baseOffset + sizeof(uint32_t) + text.size();
         EnsureCapacity(requiredSize);
-		
-		// Записываем длину с учётом ByteOrder.
+
+        // При самопересечении сначала копируем тело строки через memmove на целевую позицию,
+        // чтобы запись 4-байтового префикса длины не повредила исходные байты при перекрытии.
+        if (isSelfAliased)
+        {
+            // Завершаем незакрытый битовый пакет и расширяем буфер до requiredSize (память уже зарезервирована).
+            AlignWriteToByte();
+            if (requiredSize > _data.size())
+                _data.resize(requiredSize);
+
+            // Переносим байты строки в область сразу после 4-байтового префикса длины.
+            std::memmove(&_data[baseOffset + sizeof(uint32_t)], _data.data() + srcOffset, text.size());
+
+            // Записываем 32-битный префикс длины с учётом ByteOrder и сдвигаем курсор записи в конец строки.
+            Write<uint32_t>(static_cast<uint32_t>(text.size()));
+            _writeCursor = requiredSize;
+            return;
+        }
+
+        // Записываем длину с учётом ByteOrder.
         Write<uint32_t>(static_cast<uint32_t>(text.size()));
-		
-		// Записываем содержимое строки.
+
+        // Записываем содержимое строки.
         WriteString(text);
     }
 

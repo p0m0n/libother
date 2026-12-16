@@ -3268,4 +3268,53 @@ namespace other::net::sockets
 
         return (result > 0 && (revents & (POLLERR | POLLHUP | POLLNVAL)) != 0);
     }
+
+    // Формирует подробный текстовый дамп состояния Socket в виде строки.
+    std::string Socket::Dump() const
+    {
+        std::ostringstream stream;
+        auto familyName = [](int fam) noexcept -> const char*
+        {
+            switch (fam)
+            {
+                case AF_UNSPEC: return "AF_UNSPEC";
+                case AF_INET:   return "AF_INET";
+                case AF_INET6:  return "AF_INET6";
+                case AF_UNIX:   return "AF_UNIX";
+                default:        return "Unknown";
+            }
+        };
+
+        auto typeName = [](int tp) noexcept -> const char*
+        {
+            switch (tp)
+            {
+                case 0:           return "0";
+                case SOCK_STREAM: return "SOCK_STREAM";
+                case SOCK_DGRAM:  return "SOCK_DGRAM";
+                case SOCK_RAW:    return "SOCK_RAW";
+                default:          return "Unknown";
+            }
+        };
+
+        const bool valid = (_handle != INVALID_SOCKET);
+        stream << "=== Socket Dump ===\n";
+        stream << "Valid          : " << (valid ? "true" : "false") << '\n';
+        if (valid)
+            stream << "Handle         : " << static_cast<int64_t>(_handle) << '\n';
+        else
+            stream << "Handle         : INVALID_SOCKET\n";
+        stream << "Family         : " << familyName(_family) << " (" << _family << ")\n";
+        stream << "Type           : " << typeName(_type) << " (" << _type << ")\n";
+        stream << "Protocol       : " << _protocol << '\n';
+        stream << "Blocking       : " << (_blocking ? "true" : "false") << '\n';
+        stream << "Connected      : " << (IsConnected() ? "true" : "false") << '\n';
+        stream << "LocalEndpoint  : " << (valid ? LocalAddress(true) : "<none>") << '\n';
+        stream << "RemoteEndpoint : " << ((valid && IsConnected()) ? RemoteAddress(true) : "<none>") << '\n';
+        stream << "BytesSent      : " << _bytesSent << '\n';
+        stream << "BytesRecv      : " << _bytesRecv << '\n';
+        stream << "StartTime      : " << _start_t.ToString("O") << '\n';
+        stream << "CloseTime      : " << _close_t.ToString("O") << '\n';
+         return stream.str();
+    }
 }

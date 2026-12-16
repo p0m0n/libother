@@ -773,4 +773,32 @@ namespace other::net::sockets
     {
         return _sockets.empty();
     }
+
+    // Формирует подробный текстовый дамп состояния SocketSelector в виде строки.
+    std::string SocketSelector::Dump() const
+    {
+        std::ostringstream stream;
+        stream << "=== SocketSelector Dump ===\n";
+#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
+        stream << "Backend          : WSAPoll\n";
+        stream << "PollCursor       : " << _pollCursor << '\n';
+#else
+        stream << "Backend          : epoll\n";
+        stream << "EpollFd          : " << _epollFd << '\n';
+#endif
+        stream << "Size             : " << _sockets.size() << '\n';
+        stream << "Capacity         : " << _sockets.capacity() << '\n';
+        stream << "PollEpoch        : " << _pollEpoch << '\n';
+        stream << "MaxEventsPerPoll : " << _maxEventsPerPoll << '\n';
+        stream << "ReadyEvents      : " << _readyEvents.size() << '\n';
+
+        for (size_t i = 0; i < _sockets.size(); ++i)
+        {
+            const socket_t h = (_sockets[i] != nullptr) ? _sockets[i]->SockHandle() : INVALID_SOCKET;
+            stream << "  [" << i << "] handle=" << static_cast<int64_t>(h)
+                   << " lastEpoch=" << _slotStates[i].lastEpoch
+                   << " lastEvents=0x" << std::hex << _slotStates[i].lastEvents << std::dec << '\n';
+        }
+         return stream.str();
+    }
 }

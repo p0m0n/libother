@@ -1652,4 +1652,29 @@ namespace other::time
             return format_date_short();
         }
     }
+    // Формирует подробный текстовый дамп состояния DateTime в виде строки.
+    std::string DateTime::Dump() const
+    {
+        std::ostringstream stream;
+        const char* kindStr = "Unspecified";
+        if (_kind == DateTimeKind::Utc)
+            kindStr = "Utc";
+        else if (_kind == DateTimeKind::Local)
+            kindStr = "Local";
+
+        stream << "=== DateTime Dump ===\n";
+        stream << "ISO8601     : " << ToString("O") << '\n';
+        stream << "Ticks       : " << _ticks << '\n';
+        stream << "Kind        : " << kindStr << '\n';
+        stream << "Date        : " << std::setfill('0')
+               << std::setw(4) << Year() << '-'
+               << std::setw(2) << Month() << '-'
+               << std::setw(2) << Day() << '\n';
+        stream << "Time        : "
+               << std::setw(2) << Hour() << ':'
+               << std::setw(2) << Minute() << ':'
+               << std::setw(2) << Second() << '.'
+               << std::setw(3) << Millisecond() << std::setfill(' ') << '\n';
+         return stream.str();
+    }
 }

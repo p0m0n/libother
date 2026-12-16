@@ -1358,4 +1358,52 @@ namespace other::net::sockets
     // Возвращает ссылку на `SocketSelector`.
 	SocketSelector& TCPServer::SockSelector() noexcept { return _selector; }
     const SocketSelector& TCPServer::SockSelector() const noexcept { return _selector; }
+
+    // Формирует подробный текстовый дамп состояния TCPServer в виде строки.
+    std::string TCPServer::Dump() const
+    {
+        std::ostringstream stream;
+        auto boolStr = [](bool v) noexcept -> const char* { return v ? "true" : "false"; };
+
+        stream << "=== TCPServer Dump ===\n";
+        stream << "IsListening        : " << boolStr(_isListening) << '\n';
+        stream << "ListenerRegistered : " << boolStr(_listenerRegistered) << '\n';
+        stream << "ListenerPaused     : " << boolStr(_listenerPaused) << '\n';
+        stream << "StopRequested      : " << boolStr(_stopRequested.load(std::memory_order_acquire)) << '\n';
+        stream << "NextClientId       : " << _nextClientId << '\n';
+        stream << "ActiveClients      : " << _clients.size() << '\n';
+        stream << "[ServerConfig]\n";
+        stream << "  maxClients          = " << _config.maxClients << '\n';
+        stream << "  readChunkSize       = " << _config.readChunkSize << '\n';
+        stream << "  maxClientSendQueue  = " << _config.maxClientSendQueue << '\n';
+        stream << "  maxEventsPerPoll    = " << _config.maxEventsPerPoll << '\n';
+        stream << "  reuseAddress        = " << boolStr(_config.reuseAddress) << '\n';
+        stream << "  exclusiveAddressUse = " << boolStr(_config.exclusiveAddressUse) << '\n';
+        stream << "  dualStack           = " << boolStr(_config.dualStack) << '\n';
+        stream << "  noDelay             = " << boolStr(_config.noDelay) << '\n';
+        stream << "  keepAlive           = " << boolStr(_config.keepAlive) << '\n';
+        stream << "[ServerStats]\n";
+        stream << "  activeClients       = " << _stats.activeClients << '\n';
+        stream << "  totalAccepted       = " << _stats.totalAccepted << '\n';
+        stream << "  totalDisconnected   = " << _stats.totalDisconnected << '\n';
+        stream << "  totalRejected       = " << _stats.totalRejected << '\n';
+        stream << "  totalBytesSent      = " << _stats.totalBytesSent << '\n';
+        stream << "  totalBytesReceived  = " << _stats.totalBytesReceived << '\n';
+
+        for (const auto& [id, entry] : _clients)
+        {
+            stream << "  Client #" << id
+                   << " handle=" << static_cast<int64_t>(entry.socket.SockHandle())
+                   << " remote=" << entry.ip << ':' << entry.port
+                   << " queued=" << entry.QueuedBytes()
+                   << " watchingWrite=" << boolStr(entry.watchingWrite)
+                   << " pendingClose=" << boolStr(entry.pendingClose)
+                   << " sent=" << entry.socket.BytesSent()
+                   << " recv=" << entry.socket.BytesRecv() << '\n';
+        }
+
+        stream << _socket.Dump();
+        stream << _selector.Dump();
+         return stream.str();
+    }
 }

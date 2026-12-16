@@ -176,6 +176,27 @@ namespace other::time::timer
         {
             _currents = (current < TimeSpan::Zero) ? TimeSpan::Zero : current;
         }
+
+
+        ///////////////////////////////////////////////////////////////////////
+        ///                         ОТЛАДОЧНЫЙ ДАМП                         ///
+        ///////////////////////////////////////////////////////////////////////
+
+        /**
+         * @brief Формирует подробный текстовый дамп состояния `IntervalTimer`.
+         * @return Строка с диагностическим дампом интервала, аккумулятора и прогресса.
+         * @throws std::bad_alloc При нехватке памяти.
+         */
+        std::string Dump() const
+        {
+            std::ostringstream stream;
+            stream << "=== IntervalTimer Dump ===\n";
+            stream << "Interval : " << _interval.ToString() << " (" << _interval.Ticks() << " ticks)\n";
+            stream << "Currents : " << _currents.ToString() << " (" << _currents.Ticks() << " ticks)\n";
+            stream << "Progress : " << std::fixed << std::setprecision(2) << (Progress() * 100.0) << "%\n";
+            stream << "Passed   : " << (IsPassed() ? "true" : "false") << '\n';
+            return stream.str();
+        }
     };
 }
 

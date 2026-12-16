@@ -1019,4 +1019,17 @@ namespace other::net::sockets
         ReadPacket(buffer);
         return *this;
     }
+
+    // Формирует подробный текстовый дамп состояния SocketStream в виде строки.
+    std::string SocketStream::Dump() const
+    {
+        std::ostringstream stream;
+        stream << "=== SocketStream Dump ===\n";
+        stream << "Good          : " << (_good ? "true" : "false") << '\n';
+        stream << "LastError     : " << _lastError << '\n';
+        stream << "BufferedBytes : " << BufferedBytes() << '\n';
+        stream << _socket.Dump();
+        stream << _readBuf.Dump();
+         return stream.str();
+    }
 }

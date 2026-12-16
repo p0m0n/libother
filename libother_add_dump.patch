@@ -1,0 +1,810 @@
+diff --git a/include/DateTime.h b/include/DateTime.h
+index 7e3d582..3b0a774 100644
+--- a/include/DateTime.h
++++ b/include/DateTime.h
+@@ -834,6 +834,17 @@ namespace other::time
+          * @note При ошибке разбора устанавливает флаг `std::ios::failbit` в потоке `is`.
+          */
+         friend std::istream& operator>>(std::istream& is, DateTime& ts);
++
++        ///////////////////////////////////////////////////////////////////////
++        ///                         ОТЛАДОЧНЫЙ ДАМП                         ///
++        ///////////////////////////////////////////////////////////////////////
++
++        /**
++         * @brief Формирует подробный текстовый дамп состояния объекта.
++         * @return Строка с диагностическим дампом всех параметров и полей объекта.
++         * @throws std::bad_alloc При нехватке памяти.
++         */
++        std::string Dump() const;
+     };
+ }
+ 
+diff --git a/include/IntervalTimer.h b/include/IntervalTimer.h
+index 9dddf88..1f91aa5 100644
+--- a/include/IntervalTimer.h
++++ b/include/IntervalTimer.h
+@@ -176,6 +176,27 @@ namespace other::time::timer
+         {
+             _currents = (current < TimeSpan::Zero) ? TimeSpan::Zero : current;
+         }
++
++
++        ///////////////////////////////////////////////////////////////////////
++        ///                         ОТЛАДОЧНЫЙ ДАМП                         ///
++        ///////////////////////////////////////////////////////////////////////
++
++        /**
++         * @brief Формирует подробный текстовый дамп состояния `IntervalTimer`.
++         * @return Строка с диагностическим дампом интервала, аккумулятора и прогресса.
++         * @throws std::bad_alloc При нехватке памяти.
++         */
++        std::string Dump() const
++        {
++            std::ostringstream stream;
++            stream << "=== IntervalTimer Dump ===\n";
++            stream << "Interval : " << _interval.ToString() << " (" << _interval.Ticks() << " ticks)\n";
++            stream << "Currents : " << _currents.ToString() << " (" << _currents.Ticks() << " ticks)\n";
++            stream << "Progress : " << std::fixed << std::setprecision(2) << (Progress() * 100.0) << "%\n";
++            stream << "Passed   : " << (IsPassed() ? "true" : "false") << '\n';
++            return stream.str();
++        }
+     };
+ }
+ 
+diff --git a/include/ThreadTimer.h b/include/ThreadTimer.h
+index d681821..9721361 100644
+--- a/include/ThreadTimer.h
++++ b/include/ThreadTimer.h
+@@ -197,6 +197,17 @@ namespace other::time::timer
+          * @note Потокобезопасен; счётчик не уменьшается при удалении завершённых таймеров.
+          */
+         uint64_t TotalTimersCreated() const;
++
++        ///////////////////////////////////////////////////////////////////////
++        ///                         ОТЛАДОЧНЫЙ ДАМП                         ///
++        ///////////////////////////////////////////////////////////////////////
++
++        /**
++         * @brief Формирует подробный текстовый дамп состояния объекта.
++         * @return Строка с диагностическим дампом всех параметров и полей объекта.
++         * @throws std::bad_alloc При нехватке памяти.
++         */
++        std::string Dump() const;
+     };
+ }
+ 
+diff --git a/include/TimeSpan.h b/include/TimeSpan.h
+index 258533d..ea3d0ab 100644
+--- a/include/TimeSpan.h
++++ b/include/TimeSpan.h
+@@ -490,6 +490,17 @@ namespace other::time
+          * @note При ошибке разбора устанавливает флаг `std::ios::failbit` в потоке `is`.
+          */
+         friend std::istream& operator>>(std::istream& is, TimeSpan& ts);
++
++        ///////////////////////////////////////////////////////////////////////
++        ///                         ОТЛАДОЧНЫЙ ДАМП                         ///
++        ///////////////////////////////////////////////////////////////////////
++
++        /**
++         * @brief Формирует подробный текстовый дамп состояния объекта.
++         * @return Строка с диагностическим дампом всех параметров и полей объекта.
++         * @throws std::bad_alloc При нехватке памяти.
++         */
++        std::string Dump() const;
+     };
+ }
+ 
+diff --git a/include/Timer.h b/include/Timer.h
+index f53d107..da78a5d 100644
+--- a/include/Timer.h
++++ b/include/Timer.h
+@@ -279,6 +279,17 @@ namespace other::time::timer
+          * @note Ссылка действительна до модификации коллекции (добавления или удаления таймеров).
+          */
+         const timer_m& Timers() const;
++
++        ///////////////////////////////////////////////////////////////////////
++        ///                         ОТЛАДОЧНЫЙ ДАМП                         ///
++        ///////////////////////////////////////////////////////////////////////
++
++        /**
++         * @brief Формирует подробный текстовый дамп состояния объекта.
++         * @return Строка с диагностическим дампом всех параметров и полей объекта.
++         * @throws std::bad_alloc При нехватке памяти.
++         */
++        std::string Dump() const;
+     };
+ }
+ 
+diff --git a/include/hpp/basic_number.hpp b/include/hpp/basic_number.hpp
+index 70c129c..c0c1fce 100644
+--- a/include/hpp/basic_number.hpp
++++ b/include/hpp/basic_number.hpp
+@@ -998,6 +998,27 @@ namespace other::hpp
+             }
+             return is;
+         }
++
++
++        ///////////////////////////////////////////////////////////////////////
++        ///                         ОТЛАДОЧНЫЙ ДАМП                         ///
++        ///////////////////////////////////////////////////////////////////////
++
++        /**
++         * @brief Формирует подробный текстовый дамп значения и характеристик числового типа.
++         * @return Строка с диагностическим дампом `basic_number`.
++         * @throws std::bad_alloc При нехватке памяти.
++         */
++        std::string Dump() const
++        {
++            std::ostringstream stream;
++            stream << "=== basic_number Dump ===\n";
++            stream << "Value         : " << to_string() << '\n';
++            stream << "TypeSize      : " << sizeof(value_type) << " bytes\n";
++            stream << "Signed        : " << (std::is_signed_v<value_type> ? "true" : "false") << '\n';
++            stream << "FloatingPoint : " << (std::is_floating_point_v<value_type> ? "true" : "false") << '\n';
++            return stream.str();
++        }
+     };
+ } // !END namespace other::hpp
+ 
+diff --git a/include/net/sockets/ByteBuffer.h b/include/net/sockets/ByteBuffer.h
+index f788b00..2406508 100644
+--- a/include/net/sockets/ByteBuffer.h
++++ b/include/net/sockets/ByteBuffer.h
+@@ -817,6 +817,17 @@ namespace other::net::sockets
+          * @throws std::bad_alloc При нехватке памяти для формирования результирующей строки.
+          */
+         std::string ToAsciiString() const;
++
++        ///////////////////////////////////////////////////////////////////////
++        ///                         ОТЛАДОЧНЫЙ ДАМП                         ///
++        ///////////////////////////////////////////////////////////////////////
++
++        /**
++         * @brief Формирует подробный текстовый дамп состояния объекта.
++         * @return Строка с диагностическим дампом всех параметров и полей объекта.
++         * @throws std::bad_alloc При нехватке памяти.
++         */
++        std::string Dump() const;
+     };
+ }
+ 
+diff --git a/include/net/sockets/RawSocket.h b/include/net/sockets/RawSocket.h
+index 937976b..ea11341 100644
+--- a/include/net/sockets/RawSocket.h
++++ b/include/net/sockets/RawSocket.h
+@@ -355,6 +355,17 @@ namespace other::net::sockets
+          * @note Гарантированно не выбрасывает исключений (`noexcept`).
+          */
+         static size_t GetIPv4HeaderLength(const uint8_t* packet, size_t size) noexcept;
++
++        ///////////////////////////////////////////////////////////////////////
++        ///                         ОТЛАДОЧНЫЙ ДАМП                         ///
++        ///////////////////////////////////////////////////////////////////////
++
++        /**
++         * @brief Формирует подробный текстовый дамп состояния объекта.
++         * @return Строка с диагностическим дампом всех параметров и полей объекта.
++         * @throws std::bad_alloc При нехватке памяти.
++         */
++        std::string Dump() const;
+     };
+ }
+ 
+diff --git a/include/net/sockets/SSLSocket.h b/include/net/sockets/SSLSocket.h
+index 729b91b..0fa0bd5 100644
+--- a/include/net/sockets/SSLSocket.h
++++ b/include/net/sockets/SSLSocket.h
+@@ -63,6 +63,17 @@ namespace other::net::sockets
+         // Копирование запрещено: одним системным дескриптором может владеть только один объект SSLSocket.
+         SSLSocket(const SSLSocket&) = delete;
+         SSLSocket& operator=(const SSLSocket&) = delete;
++
++        ///////////////////////////////////////////////////////////////////////
++        ///                         ОТЛАДОЧНЫЙ ДАМП                         ///
++        ///////////////////////////////////////////////////////////////////////
++
++        /**
++         * @brief Формирует подробный текстовый дамп состояния объекта.
++         * @return Строка с диагностическим дампом всех параметров и полей объекта.
++         * @throws std::bad_alloc При нехватке памяти.
++         */
++        std::string Dump() const;
+     };
+ }
+ 
+diff --git a/include/net/sockets/Socket.h b/include/net/sockets/Socket.h
+index 203187b..aea5b07 100644
+--- a/include/net/sockets/Socket.h
++++ b/include/net/sockets/Socket.h
+@@ -928,6 +928,17 @@ namespace other::net::sockets
+          * @note Гарантированно не выбрасывает исключений (`noexcept`).
+          */
+         bool PollError(long timeoutMs = 0) const noexcept;
++
++        ///////////////////////////////////////////////////////////////////////
++        ///                         ОТЛАДОЧНЫЙ ДАМП                         ///
++        ///////////////////////////////////////////////////////////////////////
++
++        /**
++         * @brief Формирует подробный текстовый дамп состояния объекта.
++         * @return Строка с диагностическим дампом всех параметров и полей объекта.
++         * @throws std::bad_alloc При нехватке памяти.
++         */
++        std::string Dump() const;
+     };
+ }
+ 
+diff --git a/include/net/sockets/SocketSelector.h b/include/net/sockets/SocketSelector.h
+index 9642ed8..0c8b054 100644
+--- a/include/net/sockets/SocketSelector.h
++++ b/include/net/sockets/SocketSelector.h
+@@ -422,6 +422,17 @@ namespace other::net::sockets
+          * @note Гарантированно не выбрасывает исключений (`noexcept`).
+          */
+         bool Empty() const noexcept;
++
++        ///////////////////////////////////////////////////////////////////////
++        ///                         ОТЛАДОЧНЫЙ ДАМП                         ///
++        ///////////////////////////////////////////////////////////////////////
++
++        /**
++         * @brief Формирует подробный текстовый дамп состояния объекта.
++         * @return Строка с диагностическим дампом всех параметров и полей объекта.
++         * @throws std::bad_alloc При нехватке памяти.
++         */
++        std::string Dump() const;
+     };
+ }
+ 
+diff --git a/include/net/sockets/SocketStream.h b/include/net/sockets/SocketStream.h
+index d08edd5..e96eba5 100644
+--- a/include/net/sockets/SocketStream.h
++++ b/include/net/sockets/SocketStream.h
+@@ -597,6 +597,17 @@ namespace other::net::sockets
+          * @throws std::bad_alloc При нехватке памяти для расширения `buffer`.
+          */
+         SocketStream& operator>>(ByteBuffer& buffer);
++
++        ///////////////////////////////////////////////////////////////////////
++        ///                         ОТЛАДОЧНЫЙ ДАМП                         ///
++        ///////////////////////////////////////////////////////////////////////
++
++        /**
++         * @brief Формирует подробный текстовый дамп состояния объекта.
++         * @return Строка с диагностическим дампом всех параметров и полей объекта.
++         * @throws std::bad_alloc При нехватке памяти.
++         */
++        std::string Dump() const;
+     };
+ }
+ 
+diff --git a/include/net/sockets/TCPClient.h b/include/net/sockets/TCPClient.h
+index a97b3e4..8116d25 100644
+--- a/include/net/sockets/TCPClient.h
++++ b/include/net/sockets/TCPClient.h
+@@ -387,6 +387,17 @@ namespace other::net::sockets
+          * @note Гарантированно не выбрасывает исключений (`noexcept`).
+          */
+         const Socket& SockInternal() const noexcept { return _socket; }
++
++        ///////////////////////////////////////////////////////////////////////
++        ///                         ОТЛАДОЧНЫЙ ДАМП                         ///
++        ///////////////////////////////////////////////////////////////////////
++
++        /**
++         * @brief Формирует подробный текстовый дамп состояния объекта.
++         * @return Строка с диагностическим дампом всех параметров и полей объекта.
++         * @throws std::bad_alloc При нехватке памяти.
++         */
++        std::string Dump() const;
+     };
+ }
+ 
+diff --git a/include/net/sockets/TCPServer.h b/include/net/sockets/TCPServer.h
+index 955ec8c..f43d513 100644
+--- a/include/net/sockets/TCPServer.h
++++ b/include/net/sockets/TCPServer.h
+@@ -616,6 +616,17 @@ namespace other::net::sockets
+          * @note Гарантированно не выбрасывает исключений (`noexcept`).
+          */
+         const SocketSelector& SockSelector() const noexcept;
++
++        ///////////////////////////////////////////////////////////////////////
++        ///                         ОТЛАДОЧНЫЙ ДАМП                         ///
++        ///////////////////////////////////////////////////////////////////////
++
++        /**
++         * @brief Формирует подробный текстовый дамп состояния объекта.
++         * @return Строка с диагностическим дампом всех параметров и полей объекта.
++         * @throws std::bad_alloc При нехватке памяти.
++         */
++        std::string Dump() const;
+     };
+ }
+ 
+diff --git a/include/net/sockets/UDPSocket.h b/include/net/sockets/UDPSocket.h
+index 8aa2eda..8967b83 100644
+--- a/include/net/sockets/UDPSocket.h
++++ b/include/net/sockets/UDPSocket.h
+@@ -518,6 +518,17 @@ namespace other::net::sockets
+          * @note Исключения не выбрасывает.
+          */
+         int RemotePort() const;
++
++        ///////////////////////////////////////////////////////////////////////
++        ///                         ОТЛАДОЧНЫЙ ДАМП                         ///
++        ///////////////////////////////////////////////////////////////////////
++
++        /**
++         * @brief Формирует подробный текстовый дамп состояния объекта.
++         * @return Строка с диагностическим дампом всех параметров и полей объекта.
++         * @throws std::bad_alloc При нехватке памяти.
++         */
++        std::string Dump() const;
+     };
+ }
+ 
+diff --git a/include/net/sockets/UnixSocket.h b/include/net/sockets/UnixSocket.h
+index ee8cdf9..61efc25 100644
+--- a/include/net/sockets/UnixSocket.h
++++ b/include/net/sockets/UnixSocket.h
+@@ -483,6 +483,17 @@ namespace other::net::sockets
+          * @note Гарантированно не выбрасывает исключений (`noexcept`).
+          */
+         static bool UnlinkPath(const std::string& path) noexcept;
++
++        ///////////////////////////////////////////////////////////////////////
++        ///                         ОТЛАДОЧНЫЙ ДАМП                         ///
++        ///////////////////////////////////////////////////////////////////////
++
++        /**
++         * @brief Формирует подробный текстовый дамп состояния объекта.
++         * @return Строка с диагностическим дампом всех параметров и полей объекта.
++         * @throws std::bad_alloc При нехватке памяти.
++         */
++        std::string Dump() const;
+     };
+ }
+ 
+diff --git a/src/DateTime.cpp b/src/DateTime.cpp
+index 70f02a3..ab2f37b 100644
+--- a/src/DateTime.cpp
++++ b/src/DateTime.cpp
+@@ -1652,4 +1652,29 @@ namespace other::time
+             return format_date_short();
+         }
+     }
++    // Формирует подробный текстовый дамп состояния DateTime в виде строки.
++    std::string DateTime::Dump() const
++    {
++        std::ostringstream stream;
++        const char* kindStr = "Unspecified";
++        if (_kind == DateTimeKind::Utc)
++            kindStr = "Utc";
++        else if (_kind == DateTimeKind::Local)
++            kindStr = "Local";
++
++        stream << "=== DateTime Dump ===\n";
++        stream << "ISO8601     : " << ToString("O") << '\n';
++        stream << "Ticks       : " << _ticks << '\n';
++        stream << "Kind        : " << kindStr << '\n';
++        stream << "Date        : " << std::setfill('0')
++               << std::setw(4) << Year() << '-'
++               << std::setw(2) << Month() << '-'
++               << std::setw(2) << Day() << '\n';
++        stream << "Time        : "
++               << std::setw(2) << Hour() << ':'
++               << std::setw(2) << Minute() << ':'
++               << std::setw(2) << Second() << '.'
++               << std::setw(3) << Millisecond() << std::setfill(' ') << '\n';
++         return stream.str();
++    }
+ }
+diff --git a/src/ThreadTimer.cpp b/src/ThreadTimer.cpp
+index 9639fe7..c930060 100644
+--- a/src/ThreadTimer.cpp
++++ b/src/ThreadTimer.cpp
+@@ -323,4 +323,18 @@ namespace other::time::timer
+         std::lock_guard<std::mutex> lock(_mutex);
+         return _timer->TotalTimersCreated();
+     }
++    // Формирует подробный текстовый дамп состояния ThreadTimer в виде строки.
++    std::string ThreadTimer::Dump() const
++    {
++        std::ostringstream stream;
++        std::lock_guard<std::mutex> lock(_mutex);
++        stream << "=== ThreadTimer Dump ===\n";
++        stream << "Running  : " << (_running.load(std::memory_order_acquire) ? "true" : "false") << '\n';
++        stream << "Stopping : " << (_stopping ? "true" : "false") << '\n';
++        if (_timer)
++            stream << _timer->Dump();
++        else
++            stream << "Timer    : <null>\n";
++         return stream.str();
++    }
+ }
+diff --git a/src/TimeSpan.cpp b/src/TimeSpan.cpp
+index 284bebb..bba418d 100644
+--- a/src/TimeSpan.cpp
++++ b/src/TimeSpan.cpp
+@@ -754,4 +754,17 @@ namespace other::time
+ 
+         return true;
+     }
++    // Формирует подробный текстовый дамп состояния TimeSpan в виде строки.
++    std::string TimeSpan::Dump() const
++    {
++        std::ostringstream stream;
++        stream << "=== TimeSpan Dump ===\n";
++        stream << "Formatted         : " << ToString() << '\n';
++        stream << "Ticks             : " << _ticks << '\n';
++        stream << "Components        : " << Days() << "d "
++               << Hours() << "h " << Minutes() << "m "
++               << Seconds() << "s " << Milliseconds() << "ms\n";
++        stream << "TotalMilliseconds : " << std::fixed << std::setprecision(3) << TotalMilliseconds() << '\n';
++         return stream.str();
++    }
+ }
+diff --git a/src/Timer.cpp b/src/Timer.cpp
+index f9ce01e..31fd808 100644
+--- a/src/Timer.cpp
++++ b/src/Timer.cpp
+@@ -381,4 +381,28 @@ namespace other::time::timer
+     {
+         return _timerList;
+     }
++    // Формирует подробный текстовый дамп состояния Timer в виде строки.
++    std::string Timer::Dump() const
++    {
++        std::ostringstream stream;
++        auto boolStr = [](bool v) noexcept -> const char* { return v ? "true" : "false"; };
++
++        stream << "=== Timer Dump ===\n";
++        stream << "NextTimerId        : " << _timerId << '\n';
++        stream << "TotalTimersCreated : " << _totalCreated << '\n';
++        stream << "StoredTimers       : " << _timerList.size() << '\n';
++
++        for (const auto& [id, info] : _timerList)
++        {
++            stream << "  [" << id << "] \"" << info._title << "\""
++                   << " started=" << boolStr(info._started)
++                   << " paused=" << boolStr(info._paused)
++                   << " finish=" << boolStr(info._finish)
++                   << " called=" << boolStr(info._called)
++                   << " start=" << info._startTime.ToString("O")
++                   << " end=" << info._endTime.ToString("O")
++                   << " pausedTicks=" << info._pausedTicks << '\n';
++        }
++         return stream.str();
++    }
+ }
+diff --git a/src/net/sockets/ByteBuffer.cpp b/src/net/sockets/ByteBuffer.cpp
+index 01a859c..ca20346 100644
+--- a/src/net/sockets/ByteBuffer.cpp
++++ b/src/net/sockets/ByteBuffer.cpp
+@@ -888,4 +888,41 @@ namespace other::net::sockets
+         }
+         return result;
+     }
++
++    // Формирует подробный текстовый дамп состояния ByteBuffer в виде строки.
++    std::string ByteBuffer::Dump() const
++    {
++        std::ostringstream stream;
++        const char* orderStr = (_byteOrder == ByteOrder::BigEndian) ? "BigEndian" : "LittleEndian";
++
++        stream << "=== ByteBuffer Dump ===\n";
++        stream << "Size          : " << _data.size() << " bytes\n";
++        stream << "Capacity      : " << _data.capacity() << " bytes\n";
++        stream << "Empty         : " << (_data.empty() ? "true" : "false") << '\n';
++        stream << "ReadOffset    : " << _readCursor << '\n';
++        stream << "WriteOffset   : " << _writeCursor << '\n';
++        stream << "Remaining     : " << Remaining() << " bytes\n";
++        stream << "ByteOrder     : " << orderStr << '\n';
++        stream << "WriteBitCache : acc=0x" << std::hex << static_cast<unsigned>(_writeBitAcc)
++               << std::dec << " count=" << static_cast<unsigned>(_writeBitCount) << '\n';
++        stream << "ReadBitCache  : cache=0x" << std::hex << static_cast<unsigned>(_readBitCache)
++               << std::dec << " left=" << static_cast<unsigned>(_readBitLeft) << '\n';
++
++        if (!_data.empty())
++        {
++            const size_t previewLen = std::min<size_t>(_data.size(), 64U);
++            stream << "HexPreview    :";
++            const auto oldFlags = stream.flags();
++            const char oldFill  = stream.fill('0');
++            stream << std::hex << std::uppercase;
++            for (size_t i = 0; i < previewLen; ++i)
++                stream << ' ' << std::setw(2) << static_cast<unsigned>(_data[i]);
++            stream.fill(oldFill);
++            stream.flags(oldFlags);
++            if (_data.size() > previewLen)
++                stream << " ... (+" << (_data.size() - previewLen) << " bytes)";
++            stream << '\n';
++        }
++         return stream.str();
++    }
+ }
+diff --git a/src/net/sockets/RawSocket.cpp b/src/net/sockets/RawSocket.cpp
+index ee90808..33c7828 100644
+--- a/src/net/sockets/RawSocket.cpp
++++ b/src/net/sockets/RawSocket.cpp
+@@ -548,4 +548,13 @@ namespace other::net::sockets
+ 
+         return headerLen;
+     }
++
++    // Формирует подробный текстовый дамп состояния RawSocket в виде строки.
++    std::string RawSocket::Dump() const
++    {
++        std::ostringstream stream;
++        stream << "=== RawSocket Dump ===\n";
++        stream << _socket.Dump();
++         return stream.str();
++    }
+ }
+diff --git a/src/net/sockets/SSLSocket.cpp b/src/net/sockets/SSLSocket.cpp
+index 485ece1..75bb2e7 100644
+--- a/src/net/sockets/SSLSocket.cpp
++++ b/src/net/sockets/SSLSocket.cpp
+@@ -44,4 +44,13 @@ namespace other::net::sockets
+         }
+         return *this;
+     }
++
++    // Формирует подробный текстовый дамп состояния SSLSocket в виде строки.
++    std::string SSLSocket::Dump() const
++    {
++        std::ostringstream stream;
++        stream << "=== SSLSocket Dump ===\n";
++        stream << _socket.Dump();
++         return stream.str();
++    }
+ }
+diff --git a/src/net/sockets/Socket.cpp b/src/net/sockets/Socket.cpp
+index 2e9de03..7da8e24 100644
+--- a/src/net/sockets/Socket.cpp
++++ b/src/net/sockets/Socket.cpp
+@@ -3268,4 +3268,53 @@ namespace other::net::sockets
+ 
+         return (result > 0 && (revents & (POLLERR | POLLHUP | POLLNVAL)) != 0);
+     }
++
++    // Формирует подробный текстовый дамп состояния Socket в виде строки.
++    std::string Socket::Dump() const
++    {
++        std::ostringstream stream;
++        auto familyName = [](int fam) noexcept -> const char*
++        {
++            switch (fam)
++            {
++                case AF_UNSPEC: return "AF_UNSPEC";
++                case AF_INET:   return "AF_INET";
++                case AF_INET6:  return "AF_INET6";
++                case AF_UNIX:   return "AF_UNIX";
++                default:        return "Unknown";
++            }
++        };
++
++        auto typeName = [](int tp) noexcept -> const char*
++        {
++            switch (tp)
++            {
++                case 0:           return "0";
++                case SOCK_STREAM: return "SOCK_STREAM";
++                case SOCK_DGRAM:  return "SOCK_DGRAM";
++                case SOCK_RAW:    return "SOCK_RAW";
++                default:          return "Unknown";
++            }
++        };
++
++        const bool valid = (_handle != INVALID_SOCKET);
++        stream << "=== Socket Dump ===\n";
++        stream << "Valid          : " << (valid ? "true" : "false") << '\n';
++        if (valid)
++            stream << "Handle         : " << static_cast<int64_t>(_handle) << '\n';
++        else
++            stream << "Handle         : INVALID_SOCKET\n";
++        stream << "Family         : " << familyName(_family) << " (" << _family << ")\n";
++        stream << "Type           : " << typeName(_type) << " (" << _type << ")\n";
++        stream << "Protocol       : " << _protocol << '\n';
++        stream << "Blocking       : " << (_blocking ? "true" : "false") << '\n';
++        stream << "Connected      : " << (IsConnected() ? "true" : "false") << '\n';
++        stream << "LocalEndpoint  : " << (valid ? LocalAddress(true) : "<none>") << '\n';
++        stream << "RemoteEndpoint : " << ((valid && IsConnected()) ? RemoteAddress(true) : "<none>") << '\n';
++        stream << "BytesSent      : " << _bytesSent << '\n';
++        stream << "BytesRecv      : " << _bytesRecv << '\n';
++        stream << "StartTime      : " << _start_t.ToString("O") << '\n';
++        stream << "CloseTime      : " << _close_t.ToString("O") << '\n';
++         return stream.str();
++    }
+ }
+diff --git a/src/net/sockets/SocketSelector.cpp b/src/net/sockets/SocketSelector.cpp
+index d504426..b569cc1 100644
+--- a/src/net/sockets/SocketSelector.cpp
++++ b/src/net/sockets/SocketSelector.cpp
+@@ -773,4 +773,32 @@ namespace other::net::sockets
+     {
+         return _sockets.empty();
+     }
++
++    // Формирует подробный текстовый дамп состояния SocketSelector в виде строки.
++    std::string SocketSelector::Dump() const
++    {
++        std::ostringstream stream;
++        stream << "=== SocketSelector Dump ===\n";
++#if LIBOTHER_PLATFORM == LIBOTHER_PLATFORM_WINDOWS
++        stream << "Backend          : WSAPoll\n";
++        stream << "PollCursor       : " << _pollCursor << '\n';
++#else
++        stream << "Backend          : epoll\n";
++        stream << "EpollFd          : " << _epollFd << '\n';
++#endif
++        stream << "Size             : " << _sockets.size() << '\n';
++        stream << "Capacity         : " << _sockets.capacity() << '\n';
++        stream << "PollEpoch        : " << _pollEpoch << '\n';
++        stream << "MaxEventsPerPoll : " << _maxEventsPerPoll << '\n';
++        stream << "ReadyEvents      : " << _readyEvents.size() << '\n';
++
++        for (size_t i = 0; i < _sockets.size(); ++i)
++        {
++            const socket_t h = (_sockets[i] != nullptr) ? _sockets[i]->SockHandle() : INVALID_SOCKET;
++            stream << "  [" << i << "] handle=" << static_cast<int64_t>(h)
++                   << " lastEpoch=" << _slotStates[i].lastEpoch
++                   << " lastEvents=0x" << std::hex << _slotStates[i].lastEvents << std::dec << '\n';
++        }
++         return stream.str();
++    }
+ }
+diff --git a/src/net/sockets/SocketStream.cpp b/src/net/sockets/SocketStream.cpp
+index 3c12f86..e31dcdf 100644
+--- a/src/net/sockets/SocketStream.cpp
++++ b/src/net/sockets/SocketStream.cpp
+@@ -1019,4 +1019,17 @@ namespace other::net::sockets
+         ReadPacket(buffer);
+         return *this;
+     }
++
++    // Формирует подробный текстовый дамп состояния SocketStream в виде строки.
++    std::string SocketStream::Dump() const
++    {
++        std::ostringstream stream;
++        stream << "=== SocketStream Dump ===\n";
++        stream << "Good          : " << (_good ? "true" : "false") << '\n';
++        stream << "LastError     : " << _lastError << '\n';
++        stream << "BufferedBytes : " << BufferedBytes() << '\n';
++        stream << _socket.Dump();
++        stream << _readBuf.Dump();
++         return stream.str();
++    }
+ }
+diff --git a/src/net/sockets/TCPClient.cpp b/src/net/sockets/TCPClient.cpp
+index 0617562..0b244b8 100644
+--- a/src/net/sockets/TCPClient.cpp
++++ b/src/net/sockets/TCPClient.cpp
+@@ -549,4 +549,27 @@ namespace other::net::sockets
+         _boundLocally = false;
+         return SocketStream(std::move(_socket));
+     }
++
++    // Формирует подробный текстовый дамп состояния TCPClient в виде строки.
++    std::string TCPClient::Dump() const
++    {
++        std::ostringstream stream;
++        auto boolStr = [](bool v) noexcept -> const char* { return v ? "true" : "false"; };
++
++        stream << "=== TCPClient Dump ===\n";
++        stream << "HasLastEndpoint : " << boolStr(_hasLastEndpoint) << '\n';
++        stream << "LastHost        : " << (_lastHost.empty() ? "<none>" : _lastHost) << '\n';
++        stream << "LastPort        : " << _lastPort << '\n';
++        stream << "LastFamily      : " << _lastFamily << '\n';
++        stream << "BoundLocally    : " << boolStr(_boundLocally) << '\n';
++        stream << "[ClientConfig]\n";
++        stream << "  recvTimeoutMs = " << _config.recvTimeoutMs << '\n';
++        stream << "  sendTimeoutMs = " << _config.sendTimeoutMs << '\n';
++        stream << "  maxPacketSize = " << _config.maxPacketSize << '\n';
++        stream << "  dualStack     = " << boolStr(_config.dualStack) << '\n';
++        stream << "  noDelay       = " << boolStr(_config.noDelay) << '\n';
++        stream << "  keepAlive     = " << boolStr(_config.keepAlive) << '\n';
++        stream << _socket.Dump();
++         return stream.str();
++    }
+ }
+diff --git a/src/net/sockets/TCPServer.cpp b/src/net/sockets/TCPServer.cpp
+index 5a56407..8f4ea27 100644
+--- a/src/net/sockets/TCPServer.cpp
++++ b/src/net/sockets/TCPServer.cpp
+@@ -1358,4 +1358,52 @@ namespace other::net::sockets
+     // Возвращает ссылку на `SocketSelector`.
+ 	SocketSelector& TCPServer::SockSelector() noexcept { return _selector; }
+     const SocketSelector& TCPServer::SockSelector() const noexcept { return _selector; }
++
++    // Формирует подробный текстовый дамп состояния TCPServer в виде строки.
++    std::string TCPServer::Dump() const
++    {
++        std::ostringstream stream;
++        auto boolStr = [](bool v) noexcept -> const char* { return v ? "true" : "false"; };
++
++        stream << "=== TCPServer Dump ===\n";
++        stream << "IsListening        : " << boolStr(_isListening) << '\n';
++        stream << "ListenerRegistered : " << boolStr(_listenerRegistered) << '\n';
++        stream << "ListenerPaused     : " << boolStr(_listenerPaused) << '\n';
++        stream << "StopRequested      : " << boolStr(_stopRequested.load(std::memory_order_acquire)) << '\n';
++        stream << "NextClientId       : " << _nextClientId << '\n';
++        stream << "ActiveClients      : " << _clients.size() << '\n';
++        stream << "[ServerConfig]\n";
++        stream << "  maxClients          = " << _config.maxClients << '\n';
++        stream << "  readChunkSize       = " << _config.readChunkSize << '\n';
++        stream << "  maxClientSendQueue  = " << _config.maxClientSendQueue << '\n';
++        stream << "  maxEventsPerPoll    = " << _config.maxEventsPerPoll << '\n';
++        stream << "  reuseAddress        = " << boolStr(_config.reuseAddress) << '\n';
++        stream << "  exclusiveAddressUse = " << boolStr(_config.exclusiveAddressUse) << '\n';
++        stream << "  dualStack           = " << boolStr(_config.dualStack) << '\n';
++        stream << "  noDelay             = " << boolStr(_config.noDelay) << '\n';
++        stream << "  keepAlive           = " << boolStr(_config.keepAlive) << '\n';
++        stream << "[ServerStats]\n";
++        stream << "  activeClients       = " << _stats.activeClients << '\n';
++        stream << "  totalAccepted       = " << _stats.totalAccepted << '\n';
++        stream << "  totalDisconnected   = " << _stats.totalDisconnected << '\n';
++        stream << "  totalRejected       = " << _stats.totalRejected << '\n';
++        stream << "  totalBytesSent      = " << _stats.totalBytesSent << '\n';
++        stream << "  totalBytesReceived  = " << _stats.totalBytesReceived << '\n';
++
++        for (const auto& [id, entry] : _clients)
++        {
++            stream << "  Client #" << id
++                   << " handle=" << static_cast<int64_t>(entry.socket.SockHandle())
++                   << " remote=" << entry.ip << ':' << entry.port
++                   << " queued=" << entry.QueuedBytes()
++                   << " watchingWrite=" << boolStr(entry.watchingWrite)
++                   << " pendingClose=" << boolStr(entry.pendingClose)
++                   << " sent=" << entry.socket.BytesSent()
++                   << " recv=" << entry.socket.BytesRecv() << '\n';
++        }
++
++        stream << _socket.Dump();
++        stream << _selector.Dump();
++         return stream.str();
++    }
+ }
+diff --git a/src/net/sockets/UDPSocket.cpp b/src/net/sockets/UDPSocket.cpp
+index 6fb36ae..2fd3501 100644
+--- a/src/net/sockets/UDPSocket.cpp
++++ b/src/net/sockets/UDPSocket.cpp
+@@ -592,4 +592,13 @@ namespace other::net::sockets
+         // Возвращаем удалённый порт, заданный через Connect().
+         return _socket.RemotePort();
+     }
++
++    // Формирует подробный текстовый дамп состояния UDPSocket в виде строки.
++    std::string UDPSocket::Dump() const
++    {
++        std::ostringstream stream;
++        stream << "=== UDPSocket Dump ===\n";
++        stream << _socket.Dump();
++         return stream.str();
++    }
+ }
+diff --git a/src/net/sockets/UnixSocket.cpp b/src/net/sockets/UnixSocket.cpp
+index e133098..340d494 100644
+--- a/src/net/sockets/UnixSocket.cpp
++++ b/src/net/sockets/UnixSocket.cpp
+@@ -841,4 +841,15 @@ namespace other::net::sockets
+         return (::unlink(path.c_str()) == 0);
+ #endif
+     }
++
++    // Формирует подробный текстовый дамп состояния UnixSocket в виде строки.
++    std::string UnixSocket::Dump() const
++    {
++        std::ostringstream stream;
++        stream << "=== UnixSocket Dump ===\n";
++        stream << "BoundPath  : " << (_boundPath.empty() ? "<none>" : _boundPath) << '\n';
++        stream << "AutoUnlink : " << (_autoUnlink ? "true" : "false") << '\n';
++        stream << _socket.Dump();
++         return stream.str();
++    }
+ }

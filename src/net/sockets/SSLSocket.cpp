@@ -44,4 +44,13 @@ namespace other::net::sockets
         }
         return *this;
     }
+
+    // Формирует подробный текстовый дамп состояния SSLSocket в виде строки.
+    std::string SSLSocket::Dump() const
+    {
+        std::ostringstream stream;
+        stream << "=== SSLSocket Dump ===\n";
+        stream << _socket.Dump();
+         return stream.str();
+    }
 }

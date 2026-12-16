@@ -841,4 +841,15 @@ namespace other::net::sockets
         return (::unlink(path.c_str()) == 0);
 #endif
     }
+
+    // Формирует подробный текстовый дамп состояния UnixSocket в виде строки.
+    std::string UnixSocket::Dump() const
+    {
+        std::ostringstream stream;
+        stream << "=== UnixSocket Dump ===\n";
+        stream << "BoundPath  : " << (_boundPath.empty() ? "<none>" : _boundPath) << '\n';
+        stream << "AutoUnlink : " << (_autoUnlink ? "true" : "false") << '\n';
+        stream << _socket.Dump();
+         return stream.str();
+    }
 }

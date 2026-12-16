@@ -549,4 +549,27 @@ namespace other::net::sockets
         _boundLocally = false;
         return SocketStream(std::move(_socket));
     }
+
+    // Формирует подробный текстовый дамп состояния TCPClient в виде строки.
+    std::string TCPClient::Dump() const
+    {
+        std::ostringstream stream;
+        auto boolStr = [](bool v) noexcept -> const char* { return v ? "true" : "false"; };
+
+        stream << "=== TCPClient Dump ===\n";
+        stream << "HasLastEndpoint : " << boolStr(_hasLastEndpoint) << '\n';
+        stream << "LastHost        : " << (_lastHost.empty() ? "<none>" : _lastHost) << '\n';
+        stream << "LastPort        : " << _lastPort << '\n';
+        stream << "LastFamily      : " << _lastFamily << '\n';
+        stream << "BoundLocally    : " << boolStr(_boundLocally) << '\n';
+        stream << "[ClientConfig]\n";
+        stream << "  recvTimeoutMs = " << _config.recvTimeoutMs << '\n';
+        stream << "  sendTimeoutMs = " << _config.sendTimeoutMs << '\n';
+        stream << "  maxPacketSize = " << _config.maxPacketSize << '\n';
+        stream << "  dualStack     = " << boolStr(_config.dualStack) << '\n';
+        stream << "  noDelay       = " << boolStr(_config.noDelay) << '\n';
+        stream << "  keepAlive     = " << boolStr(_config.keepAlive) << '\n';
+        stream << _socket.Dump();
+         return stream.str();
+    }
 }

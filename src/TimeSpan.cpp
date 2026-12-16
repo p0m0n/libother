@@ -754,4 +754,17 @@ namespace other::time
 
         return true;
     }
+    // Формирует подробный текстовый дамп состояния TimeSpan в виде строки.
+    std::string TimeSpan::Dump() const
+    {
+        std::ostringstream stream;
+        stream << "=== TimeSpan Dump ===\n";
+        stream << "Formatted         : " << ToString() << '\n';
+        stream << "Ticks             : " << _ticks << '\n';
+        stream << "Components        : " << Days() << "d "
+               << Hours() << "h " << Minutes() << "m "
+               << Seconds() << "s " << Milliseconds() << "ms\n";
+        stream << "TotalMilliseconds : " << std::fixed << std::setprecision(3) << TotalMilliseconds() << '\n';
+         return stream.str();
+    }
 }

@@ -548,4 +548,13 @@ namespace other::net::sockets
 
         return headerLen;
     }
+
+    // Формирует подробный текстовый дамп состояния RawSocket в виде строки.
+    std::string RawSocket::Dump() const
+    {
+        std::ostringstream stream;
+        stream << "=== RawSocket Dump ===\n";
+        stream << _socket.Dump();
+         return stream.str();
+    }
 }

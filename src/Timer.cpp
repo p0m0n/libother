@@ -381,4 +381,28 @@ namespace other::time::timer
     {
         return _timerList;
     }
+    // Формирует подробный текстовый дамп состояния Timer в виде строки.
+    std::string Timer::Dump() const
+    {
+        std::ostringstream stream;
+        auto boolStr = [](bool v) noexcept -> const char* { return v ? "true" : "false"; };
+
+        stream << "=== Timer Dump ===\n";
+        stream << "NextTimerId        : " << _timerId << '\n';
+        stream << "TotalTimersCreated : " << _totalCreated << '\n';
+        stream << "StoredTimers       : " << _timerList.size() << '\n';
+
+        for (const auto& [id, info] : _timerList)
+        {
+            stream << "  [" << id << "] \"" << info._title << "\""
+                   << " started=" << boolStr(info._started)
+                   << " paused=" << boolStr(info._paused)
+                   << " finish=" << boolStr(info._finish)
+                   << " called=" << boolStr(info._called)
+                   << " start=" << info._startTime.ToString("O")
+                   << " end=" << info._endTime.ToString("O")
+                   << " pausedTicks=" << info._pausedTicks << '\n';
+        }
+         return stream.str();
+    }
 }

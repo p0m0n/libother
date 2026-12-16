@@ -998,6 +998,27 @@ namespace other::hpp
             }
             return is;
         }
+
+
+        ///////////////////////////////////////////////////////////////////////
+        ///                         ОТЛАДОЧНЫЙ ДАМП                         ///
+        ///////////////////////////////////////////////////////////////////////
+
+        /**
+         * @brief Формирует подробный текстовый дамп значения и характеристик числового типа.
+         * @return Строка с диагностическим дампом `basic_number`.
+         * @throws std::bad_alloc При нехватке памяти.
+         */
+        std::string Dump() const
+        {
+            std::ostringstream stream;
+            stream << "=== basic_number Dump ===\n";
+            stream << "Value         : " << to_string() << '\n';
+            stream << "TypeSize      : " << sizeof(value_type) << " bytes\n";
+            stream << "Signed        : " << (std::is_signed_v<value_type> ? "true" : "false") << '\n';
+            stream << "FloatingPoint : " << (std::is_floating_point_v<value_type> ? "true" : "false") << '\n';
+            return stream.str();
+        }
     };
 } // !END namespace other::hpp
 

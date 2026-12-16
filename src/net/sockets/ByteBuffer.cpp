@@ -888,4 +888,41 @@ namespace other::net::sockets
         }
         return result;
     }
+
+    // Формирует подробный текстовый дамп состояния ByteBuffer в виде строки.
+    std::string ByteBuffer::Dump() const
+    {
+        std::ostringstream stream;
+        const char* orderStr = (_byteOrder == ByteOrder::BigEndian) ? "BigEndian" : "LittleEndian";
+
+        stream << "=== ByteBuffer Dump ===\n";
+        stream << "Size          : " << _data.size() << " bytes\n";
+        stream << "Capacity      : " << _data.capacity() << " bytes\n";
+        stream << "Empty         : " << (_data.empty() ? "true" : "false") << '\n';
+        stream << "ReadOffset    : " << _readCursor << '\n';
+        stream << "WriteOffset   : " << _writeCursor << '\n';
+        stream << "Remaining     : " << Remaining() << " bytes\n";
+        stream << "ByteOrder     : " << orderStr << '\n';
+        stream << "WriteBitCache : acc=0x" << std::hex << static_cast<unsigned>(_writeBitAcc)
+               << std::dec << " count=" << static_cast<unsigned>(_writeBitCount) << '\n';
+        stream << "ReadBitCache  : cache=0x" << std::hex << static_cast<unsigned>(_readBitCache)
+               << std::dec << " left=" << static_cast<unsigned>(_readBitLeft) << '\n';
+
+        if (!_data.empty())
+        {
+            const size_t previewLen = std::min<size_t>(_data.size(), 64U);
+            stream << "HexPreview    :";
+            const auto oldFlags = stream.flags();
+            const char oldFill  = stream.fill('0');
+            stream << std::hex << std::uppercase;
+            for (size_t i = 0; i < previewLen; ++i)
+                stream << ' ' << std::setw(2) << static_cast<unsigned>(_data[i]);
+            stream.fill(oldFill);
+            stream.flags(oldFlags);
+            if (_data.size() > previewLen)
+                stream << " ... (+" << (_data.size() - previewLen) << " bytes)";
+            stream << '\n';
+        }
+         return stream.str();
+    }
 }

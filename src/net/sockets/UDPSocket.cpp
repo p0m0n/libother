@@ -592,4 +592,13 @@ namespace other::net::sockets
         // Возвращаем удалённый порт, заданный через Connect().
         return _socket.RemotePort();
     }
+
+    // Формирует подробный текстовый дамп состояния UDPSocket в виде строки.
+    std::string UDPSocket::Dump() const
+    {
+        std::ostringstream stream;
+        stream << "=== UDPSocket Dump ===\n";
+        stream << _socket.Dump();
+         return stream.str();
+    }
 }

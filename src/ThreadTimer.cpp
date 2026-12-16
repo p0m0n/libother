@@ -323,4 +323,18 @@ namespace other::time::timer
         std::lock_guard<std::mutex> lock(_mutex);
         return _timer->TotalTimersCreated();
     }
+    // Формирует подробный текстовый дамп состояния ThreadTimer в виде строки.
+    std::string ThreadTimer::Dump() const
+    {
+        std::ostringstream stream;
+        std::lock_guard<std::mutex> lock(_mutex);
+        stream << "=== ThreadTimer Dump ===\n";
+        stream << "Running  : " << (_running.load(std::memory_order_acquire) ? "true" : "false") << '\n';
+        stream << "Stopping : " << (_stopping ? "true" : "false") << '\n';
+        if (_timer)
+            stream << _timer->Dump();
+        else
+            stream << "Timer    : <null>\n";
+         return stream.str();
+    }
 }

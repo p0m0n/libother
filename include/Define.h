@@ -29,6 +29,7 @@
 ///            СТАНДАРТНЫЙ ВВОД / ВЫВОД И ПОТОКИ                        ///
 ///////////////////////////////////////////////////////////////////////////
 #include <cstdio>             // Низкоуровневые C-функции ввода-вывода (std::printf, std::sscanf, std::fopen)
+#include <filesystem>         // Работа с файловой системой и путями (std::filesystem::path, C++17)
 #include <fstream>            // Файловые потоки для чтения и записи (std::ifstream, std::ofstream)
 #include <iomanip>            // Манипуляторы форматирования потоков (std::setw, std::setprecision, std::hex)
 #include <iostream>           // Стандартные консольные потоки (std::cin, std::cout, std::cerr)
